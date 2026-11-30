@@ -48,7 +48,8 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     `dependabot.yml` の ignore・vendor の勧告の除外
   - 公開している crate の版: shikuwasa・jabara・mikan と、shikuwasa の版しだいで amanatsu（tankan は 110 の判断しだい）。
     jabara は公開のエラー `ServerError::Notify` が `notify::Error` を持つので 0.2.0。shikuwasa は saphyr の型を公開 API に
-    出していない（11-28 に確認）ので、動作が変わらなければ 0.1.1 で足りる（変わるなら 0.2.0）。mikan は利用者が渡す
+    出していない（11-28 に確認）ので、動作が変わらなければ 0.1.1 で足りる（変わるなら 0.2.0）。amanatsu は shikuwasa で
+    YAML を読むので、その版は既存の入力と出力の HTML が変わるかで決める（113 の判断点）。mikan は利用者が渡す
     モデルの形式が変わるので 0.4.0
   - 出力: comrak・mermaid・KaTeX・分かち書きの変化の分だけ変わりうる（minijinja は変えない見込み）。本文 HTML か
     検索 tf が変わったら `CACHE_FORMAT_VERSION` を上げる。MSRV（1.99）は据え置く見込み（新しい版がより新しい rustc を
@@ -251,11 +252,17 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     満たせず、依存の解決（`cargo metadata` から）が失敗する（PR #116 のレビュー指摘。11-30 に一時コピーで再現した）。
     両方を上げれば、ci.yml の `cargo package`（shikuwasa と amanatsu を 1 つのコマンドで包む）は shikuwasa 0.2.0 が
     crates.io に無くても通る（同じく確かめた。amanatsu だけを `-p` で包むと失敗するので、publish は shikuwasa が先）。
-    amanatsu は shikuwasa の型を公開 API に出していないので、新しい shikuwasa を使う版は 0.1.1 で足りる
-  - shikuwasa を 0.1.1 にするなら、ワークスペースの `version = "0.1.0"` の指定のままで入り、amanatsu は変えない
+    amanatsu の版も上げる。amanatsu は shikuwasa の型を公開 API に出していないが、公開の `render` と `check` は
+    shikuwasa で YAML を読むので、shikuwasa の読み方の変化は、amanatsu が受け付ける入力と出力の HTML にそのまま出る
+    （PR #116 の再レビューの指摘）。amanatsu のテストとスナップショットで、既存の YAML の入力の受け付けと出力の HTML が
+    変わらないかを確かめてから版を決める（下の判断点）
+  - shikuwasa を 0.1.1 にするなら、ワークスペースの `version = "0.1.0"` の指定のままで入り、amanatsu は変えない。ただし
+    amanatsu 0.1.0 の利用者にも shikuwasa 0.1.1 が入るので、「動作が変わらない」は shikuwasa のテストだけでなく amanatsu の
+    テストとスナップショットでも確かめる
 - 判断点: shikuwasa の版（動作が変わらなければ 0.1.1、変わるなら 0.2.0。jabara は公開のエラーの型が変わるので 0.2.0）/
-  saphyr 0.4 で読み方が変わったときに、shikuwasa で吸収するか、変わった読み方を受け入れるか（frontmatter のキーと値の
-  読み方は互換性の約束の対象）
+  shikuwasa を 0.2.0 にしたときの amanatsu の版（既存の YAML の入力の受け付けと出力の HTML が変わらなければ 0.1.1、
+  変わるなら 0.2.0）/ saphyr 0.4 で読み方が変わったときに、shikuwasa で吸収するか、変わった読み方を受け入れるか
+  （frontmatter のキーと値の読み方は互換性の約束の対象）
 - 非互換と注意: なし（読み方を変えない見込み。変わるならマイナー版の今回で書く）
 - 工数: 中
 
