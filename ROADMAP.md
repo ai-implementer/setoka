@@ -58,7 +58,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - 108〜110 は出力を変えない整理。先に済ませると、111 以降の差分が依存の更新から来たものだけになる
   - 108 を 111 より前に置くのは、comrak の API の変更で直す所（ノードの生成と組み替え）を 108 で 1 か所にまとめるため
   - 113 は publish の順序がある（amanatsu は crates.io の shikuwasa に依存するので、shikuwasa の版を 0.2.0 に上げるなら、
-    shikuwasa を publish してから amanatsu の依存を上げる。PR を 2 本に分ける）
+    shikuwasa を publish してから amanatsu を publish する）。PR は 1 本でよい（113 の「やること」）
   - 114 は検索 wasm の作り直しを 1 回にまとめる（vaporetto 0.7・wasm-bindgen 0.2.130・mikan の `clippy.toml` の解消・
     `make_excerpt` のテストは、どれも wasm の作り直しが要る）
   - 115 を最後に置くのは、見た目の確認をユーザがブラウザで行うため（ほかの Phase をその確認で待たせない）
@@ -84,7 +84,8 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - minijinja 3 で書き方が変わった構文やフィルタを、`theme/` で上書きしたテンプレートが使っていれば動かなくなる
   - mermaid 12 の必要なブラウザ（Safari 17.4 以降）と、`mermaid.min.js` の大きさ（通常版なら gzip 後で約 500 kB 増える）
   - 検索のモデルの形式が変わるので、読者のブラウザに古い検索 wasm が残っていると、HTTP のキャッシュが切れるまで
-    検索が止まる
+    検索が止まる。`search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、0.7 の形式に変換するか差し替えるまで
+    ビルドが失敗する
   - `CACHE_FORMAT_VERSION` を上げたら、最初のビルドが全ページを作り直す
 - **ユーザの作業**
 
@@ -92,25 +93,26 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   | --- | --- | --- |
   | テーマと範囲（2 つの仮決め）を計画の PR で確かめる | — | 計画の PR のレビュー |
   | 各 Phase の判断点を決める | 108〜115 | 着手時 |
-  | shikuwasa・jabara を publish する（`publish-crate` スキル）。shikuwasa を 0.2.0 にしたら、その後に amanatsu も | 113 | 113 の PR（2 本なら 1 本目と 2 本目）のマージ後 |
+  | shikuwasa・jabara を publish する（`publish-crate` スキル）。shikuwasa を 0.2.0 にしたら、その後に amanatsu も | 113 | 113 の PR のマージ後 |
   | mikan を publish する（tankan は 110 で版を上げたら） | 110・114 | それぞれのマージ後（まとめてもよい） |
   | mermaid・KaTeX の見た目をブラウザで確かめる | 115 | 115 の PR |
 
 ### 現状の確認（11-28）
 
 - 依存（main 703d675）: semver の範囲の中は Cargo.lock に入っている（`cargo update --dry-run` で 0 件）。勧告・issue・
-  開いた PR は 0 件。範囲の外の新しい版は次の 8 件
+  開いた PR は 0 件。範囲の外の新しい版は次の 8 件。更新の前の版（出力の比較や変更点を読むときに使う版）は
+  「Cargo.lock」の列で、「要求」の列は Cargo.toml に書いた指定（同梱の JS は vendor した版）
 
-  | 依存 | 今 | 新しい版 | 使う crate | 注意 |
-  | --- | --- | --- | --- | --- |
-  | comrak | 0.59 | 1.2.0 | setoka-core | 凍結した選択（版は上げてよい）。本文 HTML が変わりうる |
-  | minijinja | 2.21 | 3.1.0 | setoka-render | テーマのテンプレートを上書きしている利用者に関わる |
-  | saphyr / saphyr-parser | 0.3.3 | 0.4.1 | shikuwasa（→ amanatsu） | frontmatter と API 仕様の読み方 |
-  | notify | 8.2 | 9.0.0 | jabara | 8.2 に留めていたのは 9 が rc だったため |
-  | vaporetto / vaporetto_rules | 0.6 | 0.7.0 | mikan | モデルの形式が変わる。dependabot で ignore 中 |
-  | wasm-bindgen | =0.2.126 | 0.2.130 | mikan-wasm | 版を完全一致で固定。dependabot で ignore 中 |
-  | mermaid（同梱の JS） | 11.17.2 | 12.4.0 | setoka-theme | 下の「今後の候補」の「mermaid 12 系への更新」 |
-  | KaTeX（同梱の JS） | 0.18.11 | 0.19.1 | setoka-theme | 数式の見た目 |
+  | 依存 | 要求 | Cargo.lock | 新しい版 | 使う crate | 注意 |
+  | --- | --- | --- | --- | --- | --- |
+  | comrak | 0.59 | 0.59.0 | 1.2.0 | setoka-core | 凍結した選択（版は上げてよい）。本文 HTML が変わりうる |
+  | minijinja | 2.21 | 2.24.0 | 3.1.0 | setoka-render | テーマのテンプレートを上書きしている利用者に関わる |
+  | saphyr / saphyr-parser | 0.3.3 | 0.3.4 | 0.4.1 | shikuwasa（→ amanatsu） | frontmatter と API 仕様の読み方 |
+  | notify | 8.2 | 8.2.2 | 9.0.0 | jabara | 8.2 に留めていたのは 9 が rc だったため |
+  | vaporetto / vaporetto_rules | 0.6 | 0.6.5 | 0.7.0 | mikan | モデルの形式が変わる。dependabot で ignore 中 |
+  | wasm-bindgen | =0.2.126 | 0.2.126 | 0.2.130 | mikan-wasm | 版を完全一致で固定。dependabot で ignore 中 |
+  | mermaid（同梱の JS） | — | 11.17.2 | 12.4.0 | setoka-theme | 下の「今後の候補」の「mermaid 12 系への更新」 |
+  | KaTeX（同梱の JS） | — | 0.18.11 | 0.19.1 | setoka-theme | 数式の見た目 |
 
 - コードの整理（main 703d675 で数えた）
   - R6: `render_body_html`（`crates/setoka-core/src/markdown/mod.rs`）は 292 行。`NodeHtmlBlock` の生成が 5 か所・
@@ -213,14 +215,14 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
 
 ### 112 minijinja 3 ⬜
 
-**概要**: minijinja を 2.21 から 3.x（11-28 の最新は 3.1.0）へ上げる。テーマのテンプレートと自前のフィルタ（`| url`・
+**概要**: minijinja を 2.24.0（Cargo.lock の版）から 3.x（11-28 の最新は 3.1.0）へ上げる。テーマのテンプレートと自前のフィルタ（`| url`・
 `| url_js` など）を追随させ、`theme/` でテンプレートを上書きしている利用者に直す所を案内する。
 
 - 現状: minijinja は凍結した選択。テンプレートは setoka-theme の `templates/`（`base.jinja` など）にあり、利用者は
   プロジェクトの `theme/` に同じ相対パスで置くとファイル単位で上書きできる。上書きしたテンプレートも同じ minijinja が
   読むので、構文やフィルタの動作が変わると、上書きしている利用者のサイトのビルドが失敗するか HTML が変わる。互換性の
   ページはデフォルトテーマの中身を約束の対象外にしているが、テンプレートの言語（minijinja）が変わることは書いていない
-- やること: 2.21 から 3.1 までの変更点を読み、`setoka-render/src/templates.rs`（Environment・ローダ・自前のフィルタ）と
+- やること: 2.24.0 から 3.1 までの変更点を読み、`setoka-render/src/templates.rs`（Environment・ローダ・自前のフィルタ）と
   テーマのテンプレートを追随させる。HTML が変わらないことをスナップショットで確かめる（自動エスケープの既定や `/` の
   エスケープが変わっていないか）。互換性のページ（`docs/content/reference/compatibility.md`）と「見た目の調整」に、
   テンプレートの言語の版が変わりうることと、上書きした利用者が直す所を書く
@@ -240,12 +242,17 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   届ける）。shikuwasa は saphyr の型を公開 API に出していない。jabara は公開のエラー `ServerError::Notify` が
   `notify::Error` を持つ（11-28 に確認）
 - やること
-  - 1 本目の PR: shikuwasa の saphyr を 0.4 にし、shikuwasa のテスト・fuzz（fuzz.yml の shikuwasa の `parse` を手で 1 回）・
-    setoka のスナップショットで読み方が変わらないことを確かめる。jabara の notify を 9 にし、setoka-cli の結合テスト
-    （`build --watch`・`dev`。test-cross で Windows・macOS でも動く）で監視が動くことを確かめる。shikuwasa と jabara の
-    版を上げる
-  - shikuwasa を 0.2.0 にしたら: shikuwasa の publish（ユーザ）の後に 2 本目の PR で amanatsu の依存を上げ、amanatsu の
-    版を上げる（0.1.1 なら、ワークスペースの `version = "0.1.0"` の指定のままで入るので、2 本目は要らない）
+  - shikuwasa の saphyr / saphyr-parser を 0.4 にし（Cargo.lock の 0.3.4 から）、shikuwasa のテスト・fuzz（fuzz.yml の
+    shikuwasa の `parse` を手で 1 回）・setoka のスナップショットで読み方が変わらないことを確かめる。jabara の notify を
+    9 にし、setoka-cli の結合テスト（`build --watch`・`dev`。test-cross で Windows・macOS でも動く）で監視が動くことを
+    確かめる。shikuwasa と jabara の版を上げる
+  - shikuwasa を 0.2.0 にするなら、ルートの Cargo.toml の `[workspace.dependencies]` の `shikuwasa` の `version` も
+    同じ PR で `"0.2.0"` にする。shikuwasa の版だけを上げると、amanatsu が引き継ぐ `^0.1.0` の要求を path の 0.2.0 が
+    満たせず、依存の解決（`cargo metadata` から）が失敗する（PR #116 のレビュー指摘。11-30 に一時コピーで再現した）。
+    両方を上げれば、ci.yml の `cargo package`（shikuwasa と amanatsu を 1 つのコマンドで包む）は shikuwasa 0.2.0 が
+    crates.io に無くても通る（同じく確かめた。amanatsu だけを `-p` で包むと失敗するので、publish は shikuwasa が先）。
+    amanatsu は shikuwasa の型を公開 API に出していないので、新しい shikuwasa を使う版は 0.1.1 で足りる
+  - shikuwasa を 0.1.1 にするなら、ワークスペースの `version = "0.1.0"` の指定のままで入り、amanatsu は変えない
 - 判断点: shikuwasa の版（動作が変わらなければ 0.1.1、変わるなら 0.2.0。jabara は公開のエラーの型が変わるので 0.2.0）/
   saphyr 0.4 で読み方が変わったときに、shikuwasa で吸収するか、変わった読み方を受け入れるか（frontmatter のキーと値の
   読み方は互換性の約束の対象）
@@ -271,10 +278,18 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - 検索 wasm と第三者のライセンスの通知を作り直す（`scripts/third-party-licenses.sh`）
   - 分かち書きが変わらないことを `setoka search` とキャッシュの指紋で確かめる。変わったら `CACHE_FORMAT_VERSION` を上げる。
     索引の `FORMAT_VERSION` は上げない
+  - `search.dictionary` の利用者の移行（PR #116 のレビュー指摘）: setoka は `search.dictionary` で指定したモデルをそのまま
+    読み（`setoka-index` の `builder.rs`）、dist にも写すので、0.6 の形式のモデルを指定しているサイトは、上げた後に検索の
+    索引を作れずビルドが失敗する。0.7 の形式への変換（上流の `convert_bincode_model` で変換できるかを確かめる）か
+    差し替えの手順を、docs の設定のページ（`dictionary` の行。今は「vaporetto のモデル形式」とだけ書いてある）と
+    リリースノートに書く。`search.dictionary` を指定したビルドを検証に足す（0.7 の形式のモデルで通ること・0.6 の形式の
+    モデルで設定のキーとファイルを示すエラーになること）
 - 判断点: モデルの取得元（vaporetto 本体のリリース / ほかの配布元）/ 分かち書きが変わったときの扱い（受け入れるか、
-  0.6 の形式のモデルを変換して同じ分かち書きを保つか）/ 古い検索 wasm が残る読者への対策を入れるか
+  0.6 の形式のモデルを変換して同じ分かち書きを保つか）/ 古い検索 wasm が残る読者への対策を入れるか /
+  `search.dictionary` の古い形式のモデルを読めないときのエラーで、変換の手順を案内するか
 - 非互換と注意: 読者のブラウザに古い検索 wasm が残っていると、新しいモデルを読めず、HTTP のキャッシュが切れるまで
-  検索が止まる / mikan 0.4.0 はモデルの形式が変わる（mikan に自分でモデルを渡している利用者は 0.7 の形式に替える）
+  検索が止まる / `search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、0.7 の形式に変換するか差し替えるまで
+  ビルドが失敗する / mikan 0.4.0 はモデルの形式が変わる（mikan に自分でモデルを渡している利用者は 0.7 の形式に替える）
 - 工数: 中
 
 ### 115 図と数式 ⬜
