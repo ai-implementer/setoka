@@ -1,8 +1,11 @@
-//! comrak を使う唯一のモジュール（外部へは型を漏らさない）。
+//! comrak を使うのはこのモジュールの配下だけ（外部へは型を漏らさない）。
 //!
 //! - パス1: [`extract_meta`] — frontmatter / 先頭 h1 / TOC（全見出し）を抽出
-//! - パス2: [`render_body_html`] — コードブロック差し替え・URL 書き換えを
-//!   AST 上で行ってから HTML 化
+//! - パス2: [`render_body_html`] — コードブロック差し替え・URL 書き換え・記法ごとの
+//!   組み替えを AST 上で行ってから HTML 化。記法ごとの組み替えは各記法のモジュール
+//!   （`fragment` / `tabs` / `collapse` / `glossary`）にあり、適用の順序だけを
+//!   `render_body_html` が決める。組み替えで足すノードは [`new_node`] /
+//!   [`new_html_block`] / [`replace_with_html`] で作る
 //!
 //! ⚠️ アンカー ID の同期: HTML 化時の見出し id は `heading.rs` の
 //! `PermalinkHeadings`（comrak の HeadingAdapter）が comrak の header_ids と同じ入力・
@@ -21,8 +24,13 @@ pub(crate) mod tabs;
 
 /// 属性・テキストへ埋める文字列の HTML エスケープ。
 /// 本文 HTML を組み立てる collapse / crossref / tabs / glossary が共有する
-/// （同じ規則を複数実装するとエスケープ漏れが片方だけ起きる）
-pub(crate) fn escape_html(text: &str) -> String {
+/// （同じ規則を複数実装するとエスケープ漏れが片方だけ起きる）。
+///
+/// setoka-render が使う `amanatsu::escape_html` と同じ中身の写し（setoka-core は amanatsu に
+/// 依存しない）。2 つが同じ結果を返すことは setoka-render のテストが確かめるので、片方だけ
+/// 変えない（そのテストのためだけに公開している）
+#[doc(hidden)]
+pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -38,7 +46,7 @@ pub(crate) fn escape_html(text: &str) -> String {
 
 use std::path::Path;
 
-use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
+use comrak::nodes::{Ast, AstNode, LineColumn, NodeHtmlBlock, NodeValue};
 use comrak::{
     Anchorizer, Arena, Options, format_commonmark, format_html_with_plugins, parse_document,
 };
@@ -51,6 +59,44 @@ use crate::model::{
     CrossrefLabel, Frontmatter, Page, PlainSection, ReadingStats, SourceSpan, TocEntry,
 };
 use crate::traits::{CodeBlockRenderer, UrlRewriter};
+
+/// 本文の組み替えで足すノードを arena に作る（組み替えはノードをすべてここか
+/// [`new_html_block`] で作る）。`start` は組み替え元のノードの開始位置
+pub(crate) fn new_node<'a>(
+    arena: &'a Arena<'a>,
+    value: NodeValue,
+    start: LineColumn,
+) -> &'a AstNode<'a> {
+    arena.alloc(AstNode::new(std::cell::RefCell::new(Ast::new(
+        value, start,
+    ))))
+}
+
+/// 生の HTML をそのまま出すブロックを arena に作る
+pub(crate) fn new_html_block<'a>(
+    arena: &'a Arena<'a>,
+    html: String,
+    start: LineColumn,
+) -> &'a AstNode<'a> {
+    new_node(arena, html_block(html), start)
+}
+
+/// ノードをその場で生の HTML のブロックへ差し替える。
+/// 子（段落のインライン群）は HtmlBlock に持たせられない（持たせると comrak が
+/// `InvalidChildType` で panic する）ので先に切り離す。CodeBlock は元から子を持たない
+pub(crate) fn replace_with_html(node: &AstNode<'_>, html: String) {
+    while let Some(child) = node.first_child() {
+        child.detach();
+    }
+    node.data.borrow_mut().value = html_block(html);
+}
+
+fn html_block(literal: String) -> NodeValue {
+    NodeValue::HtmlBlock(NodeHtmlBlock {
+        block_type: 6,
+        literal,
+    })
+}
 
 /// comrak のオプションを組み立てる（凍結: GFM 拡張＋YAML frontmatter＋header_ids）。
 ///
@@ -292,102 +338,36 @@ pub(crate) fn render_body_html(
     let arena = Arena::new();
     let options = comrak_options(opts);
     let root = parse_document(&arena, &page.source, &options);
-    let mut used_fragment = false;
 
-    // ── パス0: 木を触らない軽い収集（CodeBlock だけを見る）──
-    // - `include` フェンス → 断片展開の対象
-    // - `tab=` 付きフェンス → タブ成員
-    // ⚠️ タブ判定は**展開前のこの木**で行う。lint（extract_fence_meta）も原文の木で
-    // 同じ判定をするので、空断片を展開してもグループ判定が lint とずれない
-    let mut fragment_nodes: Vec<(&AstNode, Option<fence::IncludeSpec>)> = Vec::new();
-    let mut tab_members: Vec<(&AstNode, String)> = Vec::new();
-    for node in root.descendants() {
-        let data = node.data.borrow();
-        if let NodeValue::CodeBlock(cb) = &data.value {
-            let (lang, meta) = parse_fence_info(&cb.info);
-            if lang == Some(fragment::FRAGMENT_LANG) {
-                fragment_nodes.push((node, meta.include));
-                continue;
-            }
-            if let Some(tab) = &meta.tab
-                && tabs::has_tab_neighbor(node, opts)
-            {
-                tab_members.push((node, tab.clone()));
-            }
-        }
-    }
+    // ⚠️ 適用の順序はここで決める（記法をまたぐ制約があるので、各記法のモジュールへは
+    // 分けない）。どの適用も、木の構造を変えるときは走査で対象を集めてから変える
+    // （descendants() のイテレート中に変えると comrak が "tree modified during iteration"
+    // で panic する）
 
-    // ── パス0 適用: 断片展開（走査は終わっているので構造変更が安全）──
-    // 断片ノードはこの後のパス1 を通るので、URL 書き換え・断片内コードの
-    // ハイライト・折りたたみは通常の本文と同じ経路で処理される
-    for (node, spec) in fragment_nodes {
-        let Some(spec) = spec else {
-            // file= の無い ```include はエラーボックス（lint も警告する）
-            node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-                block_type: 6,
-                literal: fragment::error_box("file= がありません", ""),
-            });
-            continue;
-        };
-        used_fragment = true;
-        let text = match project_root {
-            None => {
-                Err("このビルドではファイル参照が使えません（基準ディレクトリ未設定）".to_string())
-            }
-            Some(root) => crate::include::resolve_include(root, &spec),
-        };
-        match text {
-            Err(message) => {
-                node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-                    block_type: 6,
-                    literal: fragment::error_box(&message, &spec.path),
-                });
-            }
-            Ok(text) => {
-                // 同一 arena なのでライフタイムが揃い、host の木へそのまま移せる
-                let frag = parse_document(&arena, &text, &options);
-                while let Some(child) = frag.first_child() {
-                    child.detach();
-                    // 断片先頭の frontmatter は黙って捨てる（check がエラーにする。
-                    // 描画で出すと format_html は無出力・意図も不明瞭なため）
-                    if matches!(child.data.borrow().value, NodeValue::FrontMatter(_)) {
-                        continue;
-                    }
-                    node.insert_before(child);
-                }
-                // 空断片なら何も挿入されず include ノードが消えるだけ
-                node.detach();
-            }
-        }
-    }
+    // 1. タブの成員: 断片を展開する**前**の木で判定する。lint（extract_fence_meta）も
+    //    原文の木で同じ判定をするので、空の断片を展開してもグループの判定が lint とずれない
+    let tab_members = tabs::collect_members(root, opts);
 
-    // 本文の分量はここで数える: 断片を展開した後（取り込んだ文章も数える）で、
-    // かつパス1 がコードブロック・キャプション等を HtmlBlock へ差し替える前
-    // （差し替え後は文章ノードが消える。コードブロックは元から数えない）
+    // 2. 断片の展開。展開した中身はこの後の適用（URL 書き換え・断片の中のコードの
+    //    ハイライト・折りたたみ）を本文と同じ経路で通る
+    let used_fragment = fragment::expand_all(&arena, root, &options, project_root);
+
+    // 3. 本文の分量: 断片を展開した後（取り込んだ文章も数える）で、かつコードブロック・
+    //    キャプション等を HtmlBlock へ差し替える前（差し替えると文章のノードが消える。
+    //    コードブロックは元から数えない）
     let reading = reading::count(root);
 
+    // 4. コードブロック・キャプション行の差し替え、空テキストのラベル参照の補完、
+    //    リンク・画像の URL 書き換え（1 回の走査で集める）
     // 相互参照の解決表（`#fig:deps` → 「図 1」）。ラベルはメタ抽出時に
     // 同じ規則で採番済みなので、ここでは引くだけ
     let labels: std::collections::HashMap<&str, &CrossrefLabel> =
         page.labels.iter().map(|l| (l.id.as_str(), l)).collect();
     // サイト通し番号では先行ページまでの個数から採番を続ける（page.crossref_offset）
     let mut numbering = page.crossref_offset;
-
-    // ⚠️ 木の構造を変える操作（子の切り離し・追加）は descendants() の
-    // イテレート中に行うと comrak が "tree modified during iteration" で
-    // パニックする。走査では対象と置換内容を集めるだけにして、適用は後段で行う
     let mut block_replacements = Vec::new();
     let mut ref_fills = Vec::new();
-    let mut collapsibles = Vec::new();
-
     for node in root.descendants() {
-        // 折りたたみ Admonition（`> [!NOTE]- タイトル`）→ <details> へ組み替える
-        if let NodeValue::Alert(alert) = &node.data.borrow().value
-            && let Some((collapse, title)) = collapse::parse_title(alert.title.as_deref())
-        {
-            collapsibles.push((node, collapse::open_tag(alert.alert_type, collapse, &title)));
-        }
-
         // コードブロック → フックが返した HTML（HtmlBlock）へ差し替え
         let replacement = {
             let data = node.data.borrow();
@@ -432,133 +412,33 @@ pub(crate) fn render_body_html(
             link.url = rewritten;
         }
     }
-
     for (node, html) in block_replacements {
-        // 子（段落のインライン群）は HtmlBlock に持たせられないので切り離す
-        // （CodeBlock は元々子を持たない）
-        while let Some(child) = node.first_child() {
-            child.detach();
-        }
-        node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-            block_type: 6,
-            literal: html,
-        });
+        replace_with_html(node, html);
     }
     for (node, text) in ref_fills {
         let start = node.data.borrow().sourcepos.start;
-        let child = arena.alloc(AstNode::new(std::cell::RefCell::new(
-            comrak::nodes::Ast::new(NodeValue::Text(text.into()), start),
-        )));
-        node.append(child);
-    }
-    // タブ: 隣接する `tab=` 付きコードブロックを 1 グループへ束ねる。
-    // 「隣接」は**兄弟として直接つながっていること**で判定するので、間に段落が
-    // 挟まればそこでグループが切れる（著者が意図せず巻き込まれない）
-    let mut member_idx = 0;
-    let mut group_seq = 0;
-    while member_idx < tab_members.len() {
-        let mut end = member_idx + 1;
-        while end < tab_members.len()
-            && tab_members[end - 1]
-                .0
-                .next_sibling()
-                .is_some_and(|next| std::ptr::eq(next, tab_members[end].0))
-        {
-            end += 1;
-        }
-        // 1 枚だけのタブはグループにしない（切り替え先が無く、ラベルだけが浮く）
-        if end - member_idx >= 2 {
-            let start = tab_members[member_idx].0.data.borrow().sourcepos.start;
-            let html_block = |literal: String| {
-                arena.alloc(AstNode::new(std::cell::RefCell::new(
-                    comrak::nodes::Ast::new(
-                        NodeValue::HtmlBlock(NodeHtmlBlock {
-                            block_type: 6,
-                            literal,
-                        }),
-                        start,
-                    ),
-                )))
-            };
-            for (i, (node, label)) in tab_members[member_idx..end].iter().enumerate() {
-                if i == 0 {
-                    node.insert_before(html_block(tabs::open_group(group_seq)));
-                }
-                node.insert_before(html_block(tabs::open_tab(group_seq, i, label)));
-            }
-            tab_members[end - 1]
-                .0
-                .insert_after(html_block(tabs::CLOSE_GROUP.to_string()));
-            group_seq += 1;
-        }
-        member_idx = end;
+        node.append(new_node(&arena, NodeValue::Text(text.into()), start));
     }
 
-    // 折りたたみ: Alert ノードを「開始タグ HtmlBlock → 中身 → 終了タグ」へ
-    // 展開する（comrak は details 出力を持たないため AST 上で組み替える）
-    for (node, open_tag) in collapsibles {
-        let start = node.data.borrow().sourcepos.start;
-        let html_block = |literal: String| {
-            arena.alloc(AstNode::new(std::cell::RefCell::new(
-                comrak::nodes::Ast::new(
-                    NodeValue::HtmlBlock(NodeHtmlBlock {
-                        block_type: 6,
-                        literal,
-                    }),
-                    start,
-                ),
-            )))
-        };
-        node.insert_before(html_block(open_tag));
-        // 中身（ブロック群）を Alert の外へ順序どおり移す
-        while let Some(child) = node.first_child() {
-            child.detach();
-            node.insert_before(child);
-        }
-        node.insert_before(html_block(collapse::CLOSE_TAG.to_string()));
-        node.detach();
-    }
+    // 5. タブ: 1 で集めた成員のうち隣り合うものを 1 つのグループにまとめる
+    //    （成員のコードブロックは、フックが HTML を返していれば 4 で HtmlBlock に差し替わって
+    //    いる。どちらでもノードは同じなので、隣り合いの判定は変わらない）
+    tabs::group(&arena, &tab_members);
 
-    // 適用E: 用語集の略語（ページ内初出を <abbr title> で包む）。
+    // 6. 折りたたみ Admonition（`> [!NOTE]- タイトル`）を <details> へ組み替える
+    collapse::expand_all(&arena, root);
+
+    // 7. 用語集の略語（ページ内初出を <abbr title> で包む）。
     //
-    // ⚠️ **必ず適用 A〜D の後**に走らせる。この時点でコードブロックと図表キャプション段落は
+    // ⚠️ **必ず 1〜6 の後**に行う。この時点でコードブロックと図表キャプション段落は
     // HtmlBlock へ差し替わっているため、`parse_caption` の再実装なしに除外が成立する
     // （キャプションで置換すると collect_text が HtmlInline を落とし、アンカー ID が
     // extract_meta / 本文 HTML / extract_plain_sections の 3 経路でずれる）。
-    // A〜D はいずれも兄弟順を保つので、ここでの再帰順 = 文書順 = 初出の順になる。
+    // 1〜6 はいずれも兄弟順を保つので、ここでの再帰順 = 文書順 = 初出の順になる。
     // 用語集ページ自身は置換しない（説明文の中で自分の用語が光るのは無意味）。
     // 検索結果ページ等の他の合成ページは対象のまま（本文がほぼ無いので実質無影響）
-    if page.generated != Some(crate::model::GeneratedKind::Glossary)
-        && let Some(matcher) = glossary::Matcher::new(&opts.glossary)
-    {
-        let mut used = std::collections::HashSet::new();
-        let mut splits = Vec::new();
-        collect_abbr(root, &matcher, &mut used, &mut splits);
-        for (node, pieces) in splits {
-            let start = node.data.borrow().sourcepos.start;
-            let alloc = |value: NodeValue| {
-                arena.alloc(AstNode::new(std::cell::RefCell::new(
-                    comrak::nodes::Ast::new(value, start),
-                )))
-            };
-            for piece in pieces {
-                match piece {
-                    glossary::Piece::Text(text) => {
-                        node.insert_before(alloc(NodeValue::Text(text.into())));
-                    }
-                    glossary::Piece::Abbr { term, desc } => {
-                        node.insert_before(alloc(NodeValue::HtmlInline(glossary::abbr_open_tag(
-                            &desc,
-                        ))));
-                        node.insert_before(alloc(NodeValue::Text(term.into())));
-                        node.insert_before(alloc(NodeValue::HtmlInline(
-                            glossary::ABBR_CLOSE_TAG.to_string(),
-                        )));
-                    }
-                }
-            }
-            node.detach();
-        }
+    if page.generated != Some(crate::model::GeneratedKind::Glossary) {
+        glossary::insert_abbr(&arena, root, &opts.glossary);
     }
 
     // 見出しは HeadingAdapter で描く（id を見出し自身に・パーマリンクを末尾に
@@ -854,46 +734,6 @@ pub(crate) fn extract_plain_sections(
         section.body = section.body.trim().to_string();
     }
     Ok(sections)
-}
-
-/// 用語の初出を `<abbr>` 化する対象を集める（適用は呼び出し側）。
-///
-/// `descendants()` ではなく `collect_sections` と同じ自前再帰にするのは、
-/// **種別ごとに配下ごと打ち切る**（early return）ためで、comrak の AST では
-/// 親を辿れないので文脈による除外はこの形でしか書けない。
-///
-/// 除外の理由は種別ごとに違う:
-/// - `Image` — **必須**。alt テキストは comrak が「HTML を素通しできない文脈」として
-///   描くため、`HtmlInline` のリテラルがエスケープされて `alt="&lt;abbr …"` になる
-/// - `Heading` / `Link` — 方針。初出は散文で消費させたい（見出しやリンク文字列で
-///   使い切ると本文中の説明が出ない）し、リンク文字列は著者の指定を尊重する
-/// - `Code` / `Math` / `CodeBlock` / `HtmlBlock` / `HtmlInline` は**そもそも `Text` に
-///   ならない**ので、子へ降りても対象にならない（インラインコード・数式・生 HTML）
-fn collect_abbr<'a>(
-    node: &'a AstNode<'a>,
-    matcher: &glossary::Matcher<'_>,
-    used: &mut std::collections::HashSet<String>,
-    out: &mut Vec<(&'a AstNode<'a>, Vec<glossary::Piece>)>,
-) {
-    {
-        let data = node.data.borrow();
-        match &data.value {
-            NodeValue::Heading(_)
-            | NodeValue::Image(_)
-            | NodeValue::Link(_)
-            | NodeValue::FrontMatter(_) => return,
-            NodeValue::Text(literal) => {
-                if let Some(pieces) = matcher.split(literal, used) {
-                    out.push((node, pieces));
-                }
-                return;
-            }
-            _ => {}
-        }
-    }
-    for child in node.children() {
-        collect_abbr(child, matcher, used, out);
-    }
 }
 
 fn collect_sections<'a>(

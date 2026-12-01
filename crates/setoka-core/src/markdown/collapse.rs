@@ -8,10 +8,39 @@
 //! （タイトルは `"- タイトル"` になる）、ここで接頭辞を剥がして判定する。
 //! `setoka fmt` は `[!NOTE] - タイトル` の形へ正規化するが、解釈は変わらず冪等。
 
-use comrak::nodes::AlertType;
+use comrak::Arena;
+use comrak::nodes::{AlertType, AstNode, NodeValue};
 use comrak::options::AlertStyleType;
 
-use crate::markdown::escape_html;
+use crate::markdown::{escape_html, new_html_block};
+
+/// 折りたたみ指定のある Admonition を「開始タグの HtmlBlock → 中身 → 終了タグ」へ
+/// 組み替える（comrak は details を出力しないので AST の上で組み替える）。
+/// マーカーの無い Admonition は触らない（comrak が `<div>` で描く）
+pub(crate) fn expand_all<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>) {
+    let targets: Vec<(&AstNode, String)> = root
+        .descendants()
+        .filter_map(|node| {
+            let data = node.data.borrow();
+            let NodeValue::Alert(alert) = &data.value else {
+                return None;
+            };
+            let (collapse, title) = parse_title(alert.title.as_deref())?;
+            Some((node, open_tag(alert.alert_type, collapse, &title)))
+        })
+        .collect();
+    for (node, open) in targets {
+        let start = node.data.borrow().sourcepos.start;
+        node.insert_before(new_html_block(arena, open, start));
+        // 中身（ブロック群）を Alert の外へ順序どおり移す
+        while let Some(child) = node.first_child() {
+            child.detach();
+            node.insert_before(child);
+        }
+        node.insert_before(new_html_block(arena, CLOSE_TAG.to_string(), start));
+        node.detach();
+    }
+}
 
 /// 折りたたみの指定（種別直後のマーカー）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +85,6 @@ pub(crate) fn open_tag(kind: AlertType, collapse: Collapse, title: &str) -> Stri
 /// `<details>` の終了タグ
 pub(crate) const CLOSE_TAG: &str = "</details>\n";
 
-/// HTML エスケープ（テキストノード用の最小集合）
 #[cfg(test)]
 mod tests {
     use super::*;

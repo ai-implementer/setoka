@@ -17,17 +17,82 @@
 //! - 脚注禁止の理由: 断片は独立してパースされるので、脚注セクションが
 //!   取り込み先ページの途中に紛れ込む
 
-use comrak::nodes::NodeValue;
-use comrak::{Arena, parse_document};
+use std::path::Path;
+
+use comrak::nodes::{AstNode, NodeValue};
+use comrak::{Arena, Options, parse_document};
 
 use crate::MarkdownOptions;
-use crate::markdown::{crossref, escape_html};
+use crate::markdown::fence::{IncludeSpec, fence_lang, parse_fence_info};
+use crate::markdown::{crossref, escape_html, replace_with_html};
+
+/// 本文の ` ```include ` フェンスを断片の中身へ展開する（同じ arena でパースして、
+/// フェンスの位置へ移す）。読めないときはエラーボックスに差し替える（ビルドは止めない）。
+///
+/// 断片を参照したか（= 本文キャッシュ非対象の印）を返す。解決の成否に依らず立てる
+/// （参照先が後から現れたときも再描画が要るため）。`file=` の無いフェンスは参照に数えない
+pub(crate) fn expand_all<'a>(
+    arena: &'a Arena<'a>,
+    root: &'a AstNode<'a>,
+    options: &Options<'_>,
+    project_root: Option<&Path>,
+) -> bool {
+    let targets: Vec<(&AstNode, Option<IncludeSpec>)> = root
+        .descendants()
+        .filter_map(|node| {
+            let data = node.data.borrow();
+            let NodeValue::CodeBlock(cb) = &data.value else {
+                return None;
+            };
+            // 言語だけで絞り、メタ（`file=` / `lines=`）は断片のフェンスでだけ解釈する
+            // （表示メタ付きの通常のフェンスを丸ごと解釈し直さない。PR #117 のレビュー指摘）
+            if fence_lang(&cb.info) != Some(FRAGMENT_LANG) {
+                return None;
+            }
+            Some((node, parse_fence_info(&cb.info).1.include))
+        })
+        .collect();
+    let mut used = false;
+    for (node, spec) in targets {
+        let Some(spec) = spec else {
+            // file= の無い ```include はエラーボックス（lint も警告する）
+            replace_with_html(node, error_box("file= がありません", ""));
+            continue;
+        };
+        used = true;
+        let text = match project_root {
+            None => {
+                Err("このビルドではファイル参照が使えません（基準ディレクトリ未設定）".to_string())
+            }
+            Some(root) => crate::include::resolve_include(root, &spec),
+        };
+        match text {
+            Err(message) => replace_with_html(node, error_box(&message, &spec.path)),
+            Ok(text) => {
+                // 同一 arena なのでライフタイムが揃い、host の木へそのまま移せる
+                let frag = parse_document(arena, &text, options);
+                while let Some(child) = frag.first_child() {
+                    child.detach();
+                    // 断片先頭の frontmatter は黙って捨てる（check がエラーにする。
+                    // 描画で出すと format_html は無出力・意図も不明瞭なため）
+                    if matches!(child.data.borrow().value, NodeValue::FrontMatter(_)) {
+                        continue;
+                    }
+                    node.insert_before(child);
+                }
+                // 空断片なら何も挿入されず include ノードが消えるだけ
+                node.detach();
+            }
+        }
+    }
+    used
+}
 
 /// 断片インクルードのフェンス言語トークン。
 ///
 /// この言語のフェンスは setoka-render のフックに**届かない**（core が展開して
-/// 消すため）。`is_special_render_lang` には意図的に入れない — あの集合は
-/// render のディスパッチと同期する契約で、検索のゲートも正反対
+/// 消すため）。`SpecialLang`（`is_special_render_lang`）には意図的に入れない — あの集合は
+/// render のディスパッチが網羅の match で分ける言語で、検索のゲートも正反対
 /// （特別言語 = 索引除外、断片 = 常に索引）
 pub const FRAGMENT_LANG: &str = "include";
 

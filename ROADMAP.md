@@ -157,6 +157,32 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   同じ入力と期待値の表を置くか、setoka-core が amanatsu に依存するか（CLAUDE.md の凍結した依存の向きを変えることになる）
 - 非互換と注意: なし（出力を変えない）
 - 工数: 中
+- 決定（11-30。ユーザが推奨案で決めた）
+  - 組み替えは各記法のモジュールへ移す（R6 の対処案のとおり）。glossary.rs の冒頭の「comrak を触らない純関数だけを
+    持つ」の規律は書き直す
+  - ノードの生成は `markdown/mod.rs` の関数 3 つ（`new_node`・`new_html_block`・`replace_with_html`）。各記法の
+    モジュールは引数で arena を受ける（型は増やさない）
+  - `escape_html` は 2 つのまま、setoka-core の側を公開（`#[doc(hidden)]`）し、両方に依存する setoka-render のテストで
+    同じ入力に同じ結果を返すことを確かめる（片方だけ変えると落ちる）
+- やったこと
+  - `render_body_html` は 292 行から 125 行になった。残したのは適用の順序（1 タブの成員 → 2 断片の展開 → 3 分量 →
+    4 コードブロック・キャプションの差し替えと参照の補完と URL の書き換え → 5 タブ → 6 折りたたみ → 7 用語集）と、
+    4 の 1 回の走査。組み替えは `fragment::expand_all`・`tabs::collect_members` / `tabs::group`・`collapse::expand_all`・
+    `glossary::insert_abbr`（`collect_abbr` も glossary.rs へ移した）。折りたたみの対象は 4 の走査で集めていたのを、
+    6 の時点で集めるようにした（4・5 は Alert のノードを変えないので同じものが集まる）。断片の候補は言語だけで絞り
+    （`fence::fence_lang`）、メタは断片のフェンスでだけ解釈する。タブの成員の判定は `member_label` の 1 回にした（どちらも
+    PR #117 のレビュー指摘。分けた走査で表示メタ付きのフェンスを 2 回解釈していた）
+  - `SpecialLang { Mermaid, Math, ApiSpec }`（setoka-core）。`is_special_render_lang` はこれを引き、setoka-render の
+    `highlight.rs` の `render` は網羅の match で分ける。設定で無効にしたときの扱いは今までどおり
+  - setoka-render のテスト `エスケープは_setoka_core_の写しと同じ結果を返す`（ASCII の全文字と、日本語・絵文字・
+    実体参照らしい文字列）
+  - CLAUDE.md（comrak を触る場所・特別レンダリング言語・HTML エスケープ・`<abbr>` の順序）と `add-markdown-feature`
+    スキル（組み替えの関数の置き場所とノードの作り方）を直した
+  - 確認: テスト 1,227 件（前より 2 件増）・スナップショットとキャッシュの指紋は変わらない。main（6fe6879）の setoka と
+    今の setoka で docs（312 ファイル）と雛形のサイト（91 ファイル）の dist をビルドし、バイト単位で同じ。記法の
+    組み合わせも、試験用のプロジェクト（折りたたみの中のタブ・入れ子の折りたたみ・タブと折りたたみと用語を含む
+    断片・`file=` の無い断片・読めない断片・2 つのタブの間の空の断片・空テキストのラベル参照・画像の alt と表の中の
+    用語）を同じ 2 つの setoka でビルドし、dist とログがバイト単位で同じ
 
 ### 109 合成ページの型 ⬜
 
@@ -459,8 +485,9 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
   - ~~**外部への露出が無い**~~ → v0.21 Phase 96・98（cargo-binstall・README・比較のページ）
   - ~~**外部からの貢献の受け口が無い**~~ → v0.21 Phase 97
   - ⬜ **長い関数**（工数: 中）
-  - ⬜ **同じ処理が 2 か所にある**（工数: 小。v0.23 Phase 108。`escape_html` は v0.22 Phase 103 で setoka-render の写しを消して amanatsu の 1 実装にしたが、setoka-core の
-    `markdown/mod.rs` に 1 つ残る。mermaid / math の言語の集合は今もコメントで同期させている）
+  - ~~**同じ処理が 2 か所にある**~~ → v0.23 Phase 108（`escape_html` は v0.22 Phase 103 で setoka-render の写しを消し、
+    setoka-core の写しは依存の向きのため残して、amanatsu と同じ結果を返すことをテストで確かめる。mermaid / math の
+    言語の集合は `SpecialLang` にし、render は網羅の match で分ける）
   - ⬜ **性能の気になる点**（工数: 小〜中。どちらも未計測）
 - 10-07 見直し
   - ⬜ **E1 公開 crate（tankan / mikan）の semver 上の危うさ**（工数: 小〜中）
@@ -476,7 +503,8 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
   - ⬜ **F8 docs の URL が独自ドメインと org 側のリポジトリに依存し、雛形に焼き込まれている**（工数: 小。v0.21 Phase 94 で URL は `/setoka/` に変えたが、利用者がユーザだけなので保有者・更新日の記録は扱わなかった）
 - 10-12 レビュー（R6・R7・R8・R10）と v0.10.1 レビュー（中身ごと写したもの）
 
-- ⬜ **R6 render_body_html（292 行）のノード生成と、記法ごとの組み替え**（v0.23 Phase 108。工数: 中）
+- ~~**R6 render_body_html（292 行）のノード生成と、記法ごとの組み替え**~~ → v0.23 Phase 108（工数: 中。11-30。
+  `render_body_html` は 125 行になり、組み替えは各記法のモジュールへ移した。ノードは `mod.rs` の 3 つの関数で作る）
   - `NodeHtmlBlock` の生成が 5 か所・`arena.alloc(AstNode::new(..))` が 4 か所、同じ 11 行の
     クロージャを 2 回定義している（`markdown/mod.rs`）。タブ・折りたたみ・用語集は解析側が
     tabs.rs / collapse.rs / glossary.rs にあるのに、組み替えだけが mod.rs にあり、記法の変更が

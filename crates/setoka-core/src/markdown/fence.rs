@@ -88,6 +88,12 @@ pub(crate) fn parse_fence_info(info: &str) -> (Option<&str>, CodeBlockMeta) {
     (lang, meta)
 }
 
+/// 情報文字列の言語だけを取り出す（[`parse_fence_info`] と同じ規則で、メタは解釈しない）。
+/// 言語で対象を絞る走査（断片の展開）が、表示メタ付きのフェンスまで丸ごと解釈しないために使う
+pub(crate) fn fence_lang(info: &str) -> Option<&str> {
+    tokenize(info).next().filter(|token| !is_meta_token(token))
+}
+
 /// [`parse_fence_info`] の詳細版: 無視された指定も返す（lint 用）
 pub(crate) fn parse_fence_info_detailed(
     info: &str,
@@ -252,6 +258,26 @@ mod tests {
 
     fn parse(info: &str) -> (Option<&str>, CodeBlockMeta) {
         parse_fence_info(info)
+    }
+
+    #[test]
+    fn 言語だけの取り出しは全体の解釈と同じ言語を返す() {
+        for info in [
+            "",
+            "   ",
+            "rust",
+            "  rust  ",
+            "include file=\"snippets/a.md\" lines=1-3",
+            "rust title=\"a b\" {1,3} showLineNumbers tab=\"Rust\"",
+            "title=\"x\" rust",
+            "{1-2} rust",
+            "showLineNumbers",
+            "noLineNumbers rust",
+            "\"引用符 で始まる\" x",
+            "日本語 tab=\"タブ\"",
+        ] {
+            assert_eq!(fence_lang(info), parse_fence_info(info).0, "{info:?}");
+        }
     }
 
     #[test]
