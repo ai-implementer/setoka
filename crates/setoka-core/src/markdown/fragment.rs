@@ -23,7 +23,7 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, Options, parse_document};
 
 use crate::MarkdownOptions;
-use crate::markdown::fence::{IncludeSpec, parse_fence_info};
+use crate::markdown::fence::{IncludeSpec, fence_lang, parse_fence_info};
 use crate::markdown::{crossref, escape_html, replace_with_html};
 
 /// 本文の ` ```include ` フェンスを断片の中身へ展開する（同じ arena でパースして、
@@ -44,8 +44,12 @@ pub(crate) fn expand_all<'a>(
             let NodeValue::CodeBlock(cb) = &data.value else {
                 return None;
             };
-            let (lang, meta) = parse_fence_info(&cb.info);
-            (lang == Some(FRAGMENT_LANG)).then_some((node, meta.include))
+            // 言語だけで絞り、メタ（`file=` / `lines=`）は断片のフェンスでだけ解釈する
+            // （表示メタ付きの通常のフェンスを丸ごと解釈し直さない。PR #117 のレビュー指摘）
+            if fence_lang(&cb.info) != Some(FRAGMENT_LANG) {
+                return None;
+            }
+            Some((node, parse_fence_info(&cb.info).1.include))
         })
         .collect();
     let mut used = false;

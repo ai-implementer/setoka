@@ -169,14 +169,16 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     4 コードブロック・キャプションの差し替えと参照の補完と URL の書き換え → 5 タブ → 6 折りたたみ → 7 用語集）と、
     4 の 1 回の走査。組み替えは `fragment::expand_all`・`tabs::collect_members` / `tabs::group`・`collapse::expand_all`・
     `glossary::insert_abbr`（`collect_abbr` も glossary.rs へ移した）。折りたたみの対象は 4 の走査で集めていたのを、
-    6 の時点で集めるようにした（4・5 は Alert のノードを変えないので同じものが集まる）
+    6 の時点で集めるようにした（4・5 は Alert のノードを変えないので同じものが集まる）。断片の候補は言語だけで絞り
+    （`fence::fence_lang`）、メタは断片のフェンスでだけ解釈する。タブの成員の判定は `member_label` の 1 回にした（どちらも
+    PR #117 のレビュー指摘。分けた走査で表示メタ付きのフェンスを 2 回解釈していた）
   - `SpecialLang { Mermaid, Math, ApiSpec }`（setoka-core）。`is_special_render_lang` はこれを引き、setoka-render の
     `highlight.rs` の `render` は網羅の match で分ける。設定で無効にしたときの扱いは今までどおり
   - setoka-render のテスト `エスケープは_setoka_core_の写しと同じ結果を返す`（ASCII の全文字と、日本語・絵文字・
     実体参照らしい文字列）
   - CLAUDE.md（comrak を触る場所・特別レンダリング言語・HTML エスケープ・`<abbr>` の順序）と `add-markdown-feature`
     スキル（組み替えの関数の置き場所とノードの作り方）を直した
-  - 確認: テスト 1,226 件（前より 1 件増）・スナップショットとキャッシュの指紋は変わらない。main（6fe6879）の setoka と
+  - 確認: テスト 1,227 件（前より 2 件増）・スナップショットとキャッシュの指紋は変わらない。main（6fe6879）の setoka と
     今の setoka で docs（312 ファイル）と雛形のサイト（91 ファイル）の dist をビルドし、バイト単位で同じ。記法の
     組み合わせも、試験用のプロジェクト（折りたたみの中のタブ・入れ子の折りたたみ・タブと折りたたみと用語を含む
     断片・`file=` の無い断片・読めない断片・2 つのタブの間の空の断片・空テキストのラベル参照・画像の alt と表の中の
