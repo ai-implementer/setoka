@@ -16,6 +16,11 @@ Phase 39（コードブロック表示メタ）/ 40（エイリアス）/ 42（�
 `crates/setoka-core/src/markdown/<機能>.rs` を新設し、`markdown/mod.rs` の `mod` 宣言と
 本文パイプラインへ接続する。**comrak を触ってよいのは `markdown/` の中だけ**（公開 API は comrak 非依存）。
 
+AST の組み替え（ノードの差し込み・差し替え）は `<機能>.rs` に関数として置き（`tabs::group`・
+`collapse::expand_all`・`glossary::insert_abbr` と同じ）、`render_body_html` には呼び出しを 1 行足して
+**適用の順序の中の位置**を決める（順序の制約はその関数のコメントに書いてある）。ノードは `markdown/mod.rs` の
+`new_node` / `new_html_block` / `replace_with_html` で作る（v0.23 Phase 108）。
+
 フェンス情報文字列の拡張なら新モジュールではなく `markdown/fence.rs` を拡張する
 （`parse_fence_info` が描画・検索・lint の単一実装。lint 用に `parse_fence_info_detailed` も更新）。
 

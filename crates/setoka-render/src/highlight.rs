@@ -17,7 +17,7 @@ use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 use setoka_config::{HighlightConfig, MermaidBackend, MermaidConfig};
-use setoka_core::{CodeBlockMeta, CodeBlockRenderer};
+use setoka_core::{CodeBlockMeta, CodeBlockRenderer, SpecialLang};
 
 use crate::apispec::{self, SpecFiles, SpecKind};
 
@@ -335,25 +335,25 @@ impl<'a> PageCodeRenderer<'a> {
 }
 
 impl CodeBlockRenderer for PageCodeRenderer<'_> {
-    // ⚠️ このディスパッチの特別レンダリング言語集合（mermaid / openapi /
-    // jsonschema / math）は setoka_core::is_special_render_lang（検索インデックスの
-    // コード除外判定）と同期させること。言語を追加・削除したら両方を更新する
-    // （openapi / jsonschema は setoka_core::SPEC_LANGS と SpecKind の一致を
-    // speccheck.rs のテストが縛るので、ここでの直書きは無い）
     fn render(&self, lang: Option<&str>, meta: &CodeBlockMeta, code: &str) -> Option<String> {
-        // 特別レンダリング言語は表示メタ（title / 行ハイライト / 行番号）を無視する
+        // 特別レンダリング言語は表示メタ（title / 行ハイライト / 行番号）を無視する。
+        // 言語の集合は setoka_core::SpecialLang が唯一の定義で、ここは網羅の match で分ける
+        // （言語を足すとここのコンパイルが止まる）。設定で無効にしたときの扱いはそれぞれの
+        // 描画が持つ（mermaid は render_mermaid が None を返す）
         if let Some(lang) = lang {
-            if lang == "mermaid" {
-                return self.render_mermaid(code);
-            }
-            if let Some(kind) = apispec::spec_kind(lang) {
-                return self.render_apispec(kind, code);
-            }
-            // ```math は comrak の特殊化（<pre><code class="language-math"
-            // data-math-style="display">）に任せる。syntect のトークン一致で
-            // 偶然ハイライトされると属性が消え、KaTeX が拾えなくなる
-            if lang == "math" {
-                return None;
+            match SpecialLang::of(lang) {
+                Some(SpecialLang::Mermaid) => return self.render_mermaid(code),
+                // openapi / jsonschema（SPEC_LANGS と SpecKind の一致は speccheck.rs のテストが縛る）
+                Some(SpecialLang::ApiSpec) => {
+                    if let Some(kind) = apispec::spec_kind(lang) {
+                        return self.render_apispec(kind, code);
+                    }
+                }
+                // ```math は comrak の特殊化（<pre><code class="language-math"
+                // data-math-style="display">）に任せる。syntect のトークン一致で
+                // 偶然ハイライトされると属性が消え、KaTeX が拾えなくなる
+                Some(SpecialLang::Math) => return None,
+                None => {}
             }
         }
         // ⚠️ ハイライト無効（markdown.highlight.enabled: false）でも、ここから先の
@@ -466,6 +466,32 @@ mod tests {
 
     fn client_config() -> MermaidConfig {
         MermaidConfig::default()
+    }
+
+    #[test]
+    fn エスケープは_setoka_core_の写しと同じ結果を返す() {
+        // setoka-core は amanatsu に依存しないので、本文の組み立て用に同じ中身の写しを持つ
+        // （v0.23 Phase 108）。片方だけ変えるとここで落ちる
+        let mut inputs: Vec<String> = (0u8..=0x7f).map(|b| char::from(b).to_string()).collect();
+        inputs.push((0u8..=0x7f).map(char::from).collect());
+        inputs.extend(
+            [
+                "",
+                "<a href=\"x\">&</a>",
+                "&amp; &lt; &#39; &quot;",
+                "'単一引用符'",
+                "日本語 <タグ> ＆ “全角の引用符”",
+                "😀 & \u{0} \u{feff}",
+            ]
+            .map(String::from),
+        );
+        for input in &inputs {
+            assert_eq!(
+                amanatsu::escape_html(input),
+                setoka_core::escape_html(input),
+                "{input:?}"
+            );
+        }
     }
 
     fn ssr_config() -> MermaidConfig {

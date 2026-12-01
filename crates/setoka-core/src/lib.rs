@@ -48,6 +48,8 @@ pub use include::{
 };
 pub use linkcheck::{ExternalLink, LinkReport};
 pub use markdown::crossref::CaptionKind;
+#[doc(hidden)]
+pub use markdown::escape_html;
 pub use markdown::fence::{CodeBlockMeta, IncludeSpec};
 pub use markdown::fragment::FRAGMENT_LANG;
 pub use markdown::{FenceBlock, RenderedBody, extract_fence_blocks, render_inline_markdown};
@@ -140,18 +142,48 @@ pub struct SearchPageOptions {
     pub page_title: String,
 }
 
+/// ビルド時に特別に描画するフェンス言語（コードブロックとして表示しない）。
+///
+/// **言語の集合はここが唯一の定義**。setoka-render のディスパッチ（highlight.rs の `render`）は
+/// この型を網羅の match で分けるので、言語を足すと render 側のコンパイルが止まる（v0.23
+/// Phase 108 まではコメントで 2 か所を同期させていた）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialLang {
+    /// ` ```mermaid `（`markdown.mermaid.enabled` で無効にできる）
+    Mermaid,
+    /// ` ```math `（数式拡張 `markdown.math` で無効にできる）
+    Math,
+    /// ` ```openapi ` / ` ```jsonschema `（[`SPEC_LANGS`]。無効にできない）
+    ApiSpec,
+}
+
+impl SpecialLang {
+    /// フェンス言語の名前から引く（設定は見ない）
+    pub fn of(lang: &str) -> Option<Self> {
+        match lang {
+            "mermaid" => Some(Self::Mermaid),
+            "math" => Some(Self::Math),
+            _ if is_spec_lang(lang) => Some(Self::ApiSpec),
+            _ => None,
+        }
+    }
+
+    /// 設定で有効か（無効ならプレーンなコードブロックとして表示する）
+    pub fn enabled(self, opts: &MarkdownOptions) -> bool {
+        match self {
+            Self::Mermaid => opts.mermaid,
+            Self::Math => opts.math,
+            Self::ApiSpec => true,
+        }
+    }
+}
+
 /// フェンス言語がビルド時に特別レンダリングされるか（＝コードブロックとして表示されない）。
 /// 検索インデックスのコード除外（`search.index_code` 有効時）はこの述語が唯一の判定。
-/// setoka-render 側のディスパッチ（highlight.rs の `render`）と集合を同期させること。
 /// mermaid / math は設定で無効化するとプレーンコード表示になるため対象から外れる
 /// （ページに見えるテキストは索引される）。openapi / jsonschema は常に特別レンダリング
 pub fn is_special_render_lang(lang: &str, opts: &MarkdownOptions) -> bool {
-    match lang {
-        "mermaid" => opts.mermaid,
-        "math" => opts.math,
-        // openapi / jsonschema は設定で無効化できないので常に true
-        _ => is_spec_lang(lang),
-    }
+    SpecialLang::of(lang).is_some_and(|special| special.enabled(opts))
 }
 
 /// API 仕様ブロックのフェンス言語（本文に `file: <パス>` 参照を書ける言語）。

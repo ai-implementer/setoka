@@ -11,11 +11,62 @@
 //! ROADMAP-history.md の Phase 50 を参照（同じ長さのフェンスがネストできない・info が
 //! 丸ごと class に入る・素のビューアで `:::` が見える）。
 
+use comrak::Arena;
 use comrak::nodes::{AstNode, NodeValue};
 
 use crate::MarkdownOptions;
-use crate::markdown::escape_html;
 use crate::markdown::fence::parse_fence_info;
+use crate::markdown::{escape_html, new_html_block};
+
+/// タブの成員（[`has_tab_neighbor`] を満たすコードブロック）と見出しを文書順に集める。
+///
+/// ⚠️ 断片を展開する**前**の木で呼ぶ（`render_body_html` の順序。lint の
+/// `extract_fence_meta` も原文の木で同じ判定をするので、空の断片を展開しても
+/// グループの判定が lint とずれない）
+pub(crate) fn collect_members<'a>(
+    root: &'a AstNode<'a>,
+    opts: &MarkdownOptions,
+) -> Vec<(&'a AstNode<'a>, String)> {
+    root.descendants()
+        .filter(|node| has_tab_neighbor(node, opts))
+        .filter_map(|node| tab_label(node, opts).map(|label| (node, label)))
+        .collect()
+}
+
+/// 隣り合う成員を 1 つのタブグループにまとめる（開始・各タブ・終了の HtmlBlock を差し込む）。
+///
+/// 「隣り合う」は**兄弟として直接つながっていること**で判定するので、間に段落が
+/// 挟まればそこでグループが切れる（著者が意図せず巻き込まれない）。1 枚だけのタブは
+/// グループにしない（切り替え先が無く、ラベルだけが浮く）
+pub(crate) fn group<'a>(arena: &'a Arena<'a>, members: &[(&'a AstNode<'a>, String)]) {
+    let mut member_idx = 0;
+    let mut group_seq = 0;
+    while member_idx < members.len() {
+        let mut end = member_idx + 1;
+        while end < members.len()
+            && members[end - 1]
+                .0
+                .next_sibling()
+                .is_some_and(|next| std::ptr::eq(next, members[end].0))
+        {
+            end += 1;
+        }
+        if end - member_idx >= 2 {
+            let start = members[member_idx].0.data.borrow().sourcepos.start;
+            for (i, (node, label)) in members[member_idx..end].iter().enumerate() {
+                if i == 0 {
+                    node.insert_before(new_html_block(arena, open_group(group_seq), start));
+                }
+                node.insert_before(new_html_block(arena, open_tab(group_seq, i, label), start));
+            }
+            members[end - 1]
+                .0
+                .insert_after(new_html_block(arena, CLOSE_GROUP.to_string(), start));
+            group_seq += 1;
+        }
+        member_idx = end;
+    }
+}
 
 /// このノードが `tab=` 付きのコードブロックなら見出しを返す。
 /// 特別レンダリング言語（mermaid / 仕様 / math）は表示メタを無視する契約なので除く

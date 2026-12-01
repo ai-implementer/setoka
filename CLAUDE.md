@@ -110,10 +110,13 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 
 - **setoka-core** — comrak パース → Document / サイトモデル（nav・TOC・slug・sourcepos・
   lint・リンク検査）。パーサは内部に隠蔽し、公開 API は comrak 非依存
-  - `markdown/mod.rs` が **comrak を触る唯一の場所**
+  - `markdown/` の配下が **comrak を触る唯一の場所**（`mod.rs` と記法ごとのモジュール）
   - 配下: `fence.rs`（フェンス情報文字列 = title / 行ハイライト / 行番号 / `file=` /
     `lines=`）・`crossref.rs`（キャプション行の採番と参照補完）・
-    `collapse.rs`（`[!NOTE]-` → `<details>`）
+    `collapse.rs`（`[!NOTE]-` → `<details>`）・`tabs.rs`・`glossary.rs`（`<abbr>`）・`fragment.rs`（` ```include `）
+  - 本文の HTML 化（`render_body_html`）は**適用の順序だけ**を持ち、記法ごとの AST の組み替えは各記法の
+    モジュールにある（v0.23 Phase 108。10-12 レビューの R6）。組み替えで足すノードは `mod.rs` の `new_node` /
+    `new_html_block` / `replace_with_html` で作る（`arena.alloc` や `NodeHtmlBlock` を直に書かない）
   - ほかに `include.rs`（インクルードの読み込みと行切り出し。canonicalize でルート配下強制）・
     `aliases.rs`（エイリアスの正規化と検証）
 - **setoka-render** — サイトモデル → HTML（minijinja テンプレート、syntect ハイライト、
@@ -174,10 +177,14 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 
 同じ規則を 2 箇所で解釈すると必ずズレるため、意図的に 1 実装へ寄せてある。触るときは対になる側も確認する。
 
-- **特別レンダリング言語** — setoka-core の `is_special_render_lang` と setoka-render
-  `highlight.rs::render` のディスパッチは**集合を同期**させる
+- **特別レンダリング言語** — 言語の集合は setoka-core の `SpecialLang`（mermaid / math / API 仕様）が唯一の定義。
+  `is_special_render_lang`（検索のコード除外など）はこれを引き、setoka-render の `highlight.rs::render` の
+  ディスパッチは網羅の match で分ける（言語を足すと render のコンパイルが止まる。v0.23 Phase 108 まではコメントで同期させていた）
   - openapi / jsonschema は `SPEC_LANGS` が唯一の定義で、render 側の言語名と amanatsu の `SpecKind` の
     対応（`apispec.rs` の `lang` / `spec_kind`）との一致は speccheck のテストが縛る
+- **HTML エスケープ** — setoka-core の `escape_html`（本文の組み立て用）は `amanatsu::escape_html` の写し
+  （setoka-core は amanatsu に依存しない）。2 つが同じ結果を返すことは setoka-render の `highlight.rs` のテストが
+  確かめる（v0.23 Phase 108）
 - **URL 分類** — `linkcheck.rs` の判定と setoka-render `urls.rs` の `UrlResolver::rewrite` を揃える
   - 外部 URL の判定は `urlpath::is_external_url`、フル URL かは `has_url_scheme`（先頭の `scheme://`）。
     **`contains("://")` で判定しない** = `/search/?q=https://…` を外部扱いにして base が付かず、
@@ -344,9 +351,9 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 - **AST を構造変更するときは「走査で集めて後段で適用」する**
   - `descendants()` のイテレート中に木を変えると *tree modified during iteration* でパニック
   - 段落 → `HtmlBlock` 化は**子を先に detach しないと** `InvalidChildType` でパニック
-    （HtmlBlock は子を持てない）
+    （HtmlBlock は子を持てない。`markdown/mod.rs` の `replace_with_html` が切り離してから差し替える）
   - URL 書き換えのような**値の変更だけ**は走査中で安全
-- **本文中の `<abbr>` 化（用語集）は `render_body_html` の適用 A〜D がすべて終わった後**に回す
+- **本文中の `<abbr>` 化（用語集）は `render_body_html` のほかの適用（1〜6）がすべて終わった後**に行う
   - この順序ならキャプション段落とコードブロックは `HtmlBlock` へ差し替え済みで除外が無料
   - 前段で集めると**後で子を detach される段落のノードへ `insert_before` することになり
     置換が静かに消える**

@@ -7,12 +7,95 @@
 //! - 用語集ページの Markdown 原文もここで組み立てる。生成物は通常ページと
 //!   同じ経路（nav・検索・sitemap・llms・linkcheck）に乗る
 //!
-//! このモジュールは **comrak を触らない純関数だけ**を持つ（`crossref` /
-//! `collapse` / `tabs` と同じ規律）。AST の書き換えは `markdown/mod.rs` 側。
+//! 辞書の検索と HTML 片（[`Matcher`]・[`abbr_open_tag`]）は comrak を触らない純関数で、
+//! 本文の AST への差し込み（[`insert_abbr`]）もこのモジュールに置く（v0.23 Phase 108 で
+//! `markdown/mod.rs` から移した = 記法の変更をこのファイルで済ませる。適用の順序は
+//! `render_body_html` が決める）
+
+use comrak::Arena;
+use comrak::nodes::{AstNode, NodeValue};
 
 use crate::GlossaryOptions;
 
-use super::escape_html;
+use super::{escape_html, new_node};
+
+/// 本文のページ内初出の略語を `<abbr title="説明">略語</abbr>` で包む。
+/// 辞書が空（または `abbr` が無効）なら何もしない。
+///
+/// ⚠️ `render_body_html` の**ほかの適用がすべて終わった後**に呼ぶ（コードブロックと
+/// 図表キャプション段落が HtmlBlock へ差し替わっていることで除外が成り立つ）
+pub(crate) fn insert_abbr<'a>(arena: &'a Arena<'a>, root: &'a AstNode<'a>, opts: &GlossaryOptions) {
+    let Some(matcher) = Matcher::new(opts) else {
+        return;
+    };
+    let mut used = std::collections::HashSet::new();
+    let mut splits = Vec::new();
+    collect_abbr(root, &matcher, &mut used, &mut splits);
+    for (node, pieces) in splits {
+        let start = node.data.borrow().sourcepos.start;
+        for piece in pieces {
+            match piece {
+                Piece::Text(text) => {
+                    node.insert_before(new_node(arena, NodeValue::Text(text.into()), start));
+                }
+                Piece::Abbr { term, desc } => {
+                    node.insert_before(new_node(
+                        arena,
+                        NodeValue::HtmlInline(abbr_open_tag(&desc)),
+                        start,
+                    ));
+                    node.insert_before(new_node(arena, NodeValue::Text(term.into()), start));
+                    node.insert_before(new_node(
+                        arena,
+                        NodeValue::HtmlInline(ABBR_CLOSE_TAG.to_string()),
+                        start,
+                    ));
+                }
+            }
+        }
+        node.detach();
+    }
+}
+
+/// 用語の初出を `<abbr>` 化する対象を集める（適用は [`insert_abbr`]）。
+///
+/// `descendants()` ではなく `collect_sections` と同じ自前再帰にするのは、
+/// **種別ごとに配下ごと打ち切る**（early return）ためで、comrak の AST では
+/// 親を辿れないので文脈による除外はこの形でしか書けない。
+///
+/// 除外の理由は種別ごとに違う:
+/// - `Image` — **必須**。alt テキストは comrak が「HTML を素通しできない文脈」として
+///   描くため、`HtmlInline` のリテラルがエスケープされて `alt="&lt;abbr …"` になる
+/// - `Heading` / `Link` — 方針。初出は散文で消費させたい（見出しやリンク文字列で
+///   使い切ると本文中の説明が出ない）し、リンク文字列は著者の指定を尊重する
+/// - `Code` / `Math` / `CodeBlock` / `HtmlBlock` / `HtmlInline` は**そもそも `Text` に
+///   ならない**ので、子へ降りても対象にならない（インラインコード・数式・生 HTML）
+fn collect_abbr<'a>(
+    node: &'a AstNode<'a>,
+    matcher: &Matcher<'_>,
+    used: &mut std::collections::HashSet<String>,
+    out: &mut Vec<(&'a AstNode<'a>, Vec<Piece>)>,
+) {
+    {
+        let data = node.data.borrow();
+        match &data.value {
+            NodeValue::Heading(_)
+            | NodeValue::Image(_)
+            | NodeValue::Link(_)
+            | NodeValue::FrontMatter(_) => return,
+            NodeValue::Text(literal) => {
+                if let Some(pieces) = matcher.split(literal, used) {
+                    out.push((node, pieces));
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    for child in node.children() {
+        collect_abbr(child, matcher, used, out);
+    }
+}
 
 /// テキストを辞書で分割した結果の 1 片。
 ///
