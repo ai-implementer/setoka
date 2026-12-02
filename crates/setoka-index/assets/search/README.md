@@ -25,12 +25,15 @@
 
 ## 現在の成果物
 
-- 生成日: 2026-11-15（wasm-bindgen 0.2.126 / binaryen version_131 / wasm-opt -Oz / rustc 1.100.0。
-  開発コンテナ（Linux aarch64）で生成）。名前を setoka へ変えたこと（v0.21 Phase 94）に追随。
-  mikan-wasm の公開クラスを名前に依らない `MikanSearch` にした（エクスポートの名前が変わり、
-  `search.js` と `search-client.js` も変わる。検索の処理は同じ）。wasm は 9 バイト増えた。
-  wasm に絶対パスと旧名は入っていない
+- 生成日: 2026-12-01（wasm-bindgen 0.2.126 / binaryen version_131 / wasm-opt -Oz / rustc 1.100.0。
+  開発コンテナ（Linux aarch64）で生成）。dependabot の cargo の組（#120）で、wasm-bindgen のマクロが
+  使う syn が 3.0.9 → 3.0.10 に上がったことに追随（mikan・mikan-wasm のソースは前回と同一）。
+  wasm は 12 バイト増えた。`search.js` と `search-client.js` は前回とバイト同一。wasm に絶対パスは
+  入っていない
 - 以前の生成（新しい順。wasm-bindgen と binaryen の版はどれも同じ）
+  - 2026-11-15（rustc 1.100.0）: 名前を setoka へ変えたこと（v0.21 Phase 94）に追随。
+    mikan-wasm の公開クラスを名前に依らない `MikanSearch` にした（エクスポートの名前が変わり、
+    `search.js` と `search-client.js` も変わる。検索の処理は同じ）。wasm は 9 バイト増えた
   - 2026-11-14（rustc 1.100.0）: crates.io へ公開するために mikan の版を 0.2.2 → 0.3.0 に
     上げたことに追随（ソースは前回と同一）。rustc も 1.99.1 → 1.100.0 に変わり、wasm は 1,613 バイト
     増えた。エクスポート API は変わらない（`search.js` は前回とバイト同一）
@@ -57,7 +60,7 @@
     **追加**した（既存の `search(query, limit)` は据え置き ＝ 固定 URL の HTTP キャッシュに残った
     旧 wasm が引数を黙って無視して「絞り込んでいないのに絞り込んだ件数」を出す事故を避けるため）。
     インデックスフォーマットは v3 のまま（`docGroups` / `groups` は `serde(default)` の後方互換フィールド）
-- `search_bg.wasm`: 518KB（530,363 bytes。vaporetto + fst + BM25 エンジン + フレーズ隣接照合 +
+- `search_bg.wasm`: 518KB（530,384 bytes。vaporetto + fst + BM25 エンジン + フレーズ隣接照合 +
   近接ブースト + 動的抜粋 + 同義語クエリ拡張 + 文字単位 Levenshtein DFA
   （levenshtein_automata）+ グループ絞り込み + 同義語のまとめ + タイトル一致の倍率込み。gzip 転送で概ね半分以下）
 - `search.js`: 14KB（wasm-bindgen --target web の ES module グルー）
