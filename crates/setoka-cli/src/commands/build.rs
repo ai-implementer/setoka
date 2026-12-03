@@ -600,7 +600,7 @@ fn warn_if_no_pages(rc: &ResolvedConfig, site: &setoka_core::SiteModel) {
 
 /// [`warn_if_no_pages`] の文言（ページが 1 件でもあれば None）
 fn no_pages_message(rc: &ResolvedConfig, site: &setoka_core::SiteModel) -> Option<String> {
-    if site.pages.iter().any(|p| !p.is_generated()) {
+    if setoka_core::source_pages(&site.pages).next().is_some() {
         return None;
     }
     let input = &rc.config.input.dir;

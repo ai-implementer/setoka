@@ -89,7 +89,7 @@ pub fn validate_routes(pages: &[Page]) -> Vec<Diagnostic> {
             // 実在しないファイルを rel にすると `--format github` の注釈が
             // 付かないので、報告は可能な限り**実ページ側の rel** で行う
             Some(first) if page.is_generated() || first.is_generated() => {
-                let (rel, message) = match (first.generated, page.generated) {
+                let (rel, message) = match (first.generated(), page.generated()) {
                     // 両方が合成（`markdown.glossary.page` と `search.page` が同値）。
                     // 実ページが無いので合成側の rel で報告する（github 注釈は
                     // 付かないが、直す場所はどちらも設定なので許容）
@@ -105,9 +105,9 @@ pub fn validate_routes(pages: &[Page]) -> Vec<Diagnostic> {
                         ),
                     ),
                     _ => {
-                        let (kind, real): (_, &Page) = match page.generated {
+                        let (kind, real): (_, &Page) = match page.generated() {
                             Some(kind) => (kind, first),
-                            None => (first.generated.expect("片方は必ず合成"), page),
+                            None => (first.generated().expect("片方は必ず合成"), page),
                         };
                         (
                             real.rel.clone(),
@@ -169,7 +169,7 @@ fn check_page_path(page: &Page, out: &mut Vec<Diagnostic>) {
         base: DiagBase::Content,
         rel: page.rel.clone(),
         span: None,
-        message: match page.generated {
+        message: match page.generated() {
             // 合成ページは設定から作られるので、直す場所はファイル名ではない
             Some(kind) => format!(
                 "`{}` に出力パスとして使えない文字（{list}）が含まれています。setoka は値をそのまま出力先のパスにするため、{}を書き出せません（Windows で使えない `< > : \" | ? *` はどの OS でも拒否します）",
@@ -192,7 +192,7 @@ mod tests {
 
     fn page(rel: &str, route: &str) -> Page {
         Page {
-            src: PathBuf::from("/content").join(rel),
+            origin: crate::model::PageOrigin::File(PathBuf::from("/content").join(rel)),
             rel: PathBuf::from(rel),
             route: route.to_string(),
             frontmatter: Frontmatter::default(),
@@ -200,14 +200,13 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
-            generated: None,
             source: "# t\n".to_string(),
         }
     }
 
     fn generated_page(rel: &str, route: &str, kind: GeneratedKind) -> Page {
         Page {
-            generated: Some(kind),
+            origin: crate::model::PageOrigin::Generated(kind),
             ..page(rel, route)
         }
     }

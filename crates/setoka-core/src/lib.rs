@@ -54,8 +54,8 @@ pub use markdown::fence::{CodeBlockMeta, IncludeSpec};
 pub use markdown::fragment::FRAGMENT_LANG;
 pub use markdown::{FenceBlock, RenderedBody, extract_fence_blocks, render_inline_markdown};
 pub use model::{
-    CrossrefLabel, Frontmatter, GeneratedKind, NavNode, Page, PlainSection, ReadingStats,
-    SiteModel, SourceSpan, TocEntry,
+    CrossrefLabel, Frontmatter, GeneratedKind, NavNode, Page, PageOrigin, PlainSection,
+    ReadingStats, SiteModel, SourceSpan, TocEntry, source_pages,
 };
 pub use nav::{NavGroup, nav_groups, route_group_key};
 pub use output::{OutputKind, OutputRecord, OutputTracker, Overwrite, WriteOutcome};
@@ -358,8 +358,8 @@ pub fn build_source_pages(
     let mut pages = load_pages(content_dir, ignore, opts)?;
     // 合成ページ（用語集・検索結果）はソースが無いので fmt / lint の対象には
     // ならないが、**リンク検査の有効ターゲット**（`[用語集](../glossary.md#api)`）と
-    // route 衝突検査には要るのでここでも混ぜる。実際の除外は
-    // `is_generated()` を見る各呼び出し側の責務。順序は build_site_model と同じ
+    // route 衝突検査には要るのでここでも混ぜる。原稿を扱う呼び出し側は
+    // `source_pages` で原稿だけを取る（合成ページは原稿のパスを持たない）。順序は build_site_model と同じ
     if let Some(page) = glossary_page(content_dir, opts)? {
         pages.push(page);
     }
@@ -448,7 +448,7 @@ fn load_pages_cached(
 
         let route = scan::route_for_rel(&file.rel);
         pages.push(Page {
-            src: file.abs,
+            origin: PageOrigin::File(file.abs),
             rel: file.rel,
             route,
             frontmatter,
@@ -457,7 +457,6 @@ fn load_pages_cached(
             labels,
             crossref_offset: Default::default(),
             source,
-            generated: None,
         });
     }
     if !frontmatter_problems.is_empty() {
@@ -494,7 +493,7 @@ fn glossary_page(content_dir: &Path, opts: &MarkdownOptions) -> Result<Option<Pa
         .unwrap_or(heading);
     let route = scan::route_for_rel(&rel);
     Ok(Some(Page {
-        src,
+        origin: PageOrigin::Generated(GeneratedKind::Glossary),
         rel,
         route,
         frontmatter: meta.frontmatter,
@@ -503,7 +502,6 @@ fn glossary_page(content_dir: &Path, opts: &MarkdownOptions) -> Result<Option<Pa
         labels: meta.labels,
         crossref_offset: Default::default(),
         source,
-        generated: Some(GeneratedKind::Glossary),
     }))
 }
 
@@ -541,7 +539,7 @@ fn search_result_page(
     frontmatter.llms = false;
     let route = scan::route_for_rel(&rel);
     Ok(Some(Page {
-        src,
+        origin: PageOrigin::Generated(GeneratedKind::Search),
         rel,
         route,
         frontmatter,
@@ -550,7 +548,6 @@ fn search_result_page(
         labels: meta.labels,
         crossref_offset: Default::default(),
         source,
-        generated: Some(GeneratedKind::Search),
     }))
 }
 

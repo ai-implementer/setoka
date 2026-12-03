@@ -1,6 +1,6 @@
 //! パーサ非依存の公開ドキュメントモデル
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -128,9 +128,11 @@ pub struct PlainSection {
 /// 1 つの Markdown ページ
 #[derive(Debug, Clone)]
 pub struct Page {
-    /// ソースファイルの絶対パス
-    pub src: PathBuf,
-    /// `content/` からの相対パス（例: `guide/getting-started.md`）
+    /// 出どころ（原稿のファイルか、ビルド時に合成したページか）。原稿のファイルのパスは
+    /// [`Page::source_file`]（か、この値の網羅の match）からしか取れない
+    pub origin: PageOrigin,
+    /// `content/` からの相対パス（例: `guide/getting-started.md`）。合成ページは設定の
+    /// route から作った名前（`glossary.md` など）で、ファイルは無い
     pub rel: PathBuf,
     /// サイト相対 URL。base path は含まず、`""`（トップ）または
     /// `"guide/getting-started/"` のように末尾スラッシュ付き
@@ -147,12 +149,30 @@ pub struct Page {
     pub crossref_offset: crate::markdown::crossref::Numbering,
     /// Markdown 原文（本文 HTML 化・将来の `setoka fmt` が再パースに使う）
     pub source: String,
-    /// ビルド時に合成したページの種別（実ページは None）。**実ファイルが無い**ので
-    /// `setoka fmt` / `setoka lint --fix` の書き込み対象から外し、「このページを編集」
+}
+
+/// ページの出どころ（10-12 レビューの R7。v0.23 Phase 109 までは `src: PathBuf` と
+/// `generated: Option<GeneratedKind>` の 2 つで、合成ページの `src` は実在しないパスだった =
+/// 書き込みの経路は否定のフィルタ `!is_generated()` に頼っていた）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageOrigin {
+    /// 原稿のファイル（絶対パス）
+    File(PathBuf),
+    /// ビルド時に合成したページ。**ファイルが無い**ので `setoka fmt` / `setoka lint --fix` の
+    /// 書き込み・lint・診断の対象にせず（原稿は [`source_pages`] で取る）、「このページを編集」
     /// リンクも出さない。リンク検査では**リンク先としてだけ**有効にする。
     /// 集約（nav・検索索引・sitemap・ページ単位 .md）に載せるかは種別ごとに違うため、
-    /// 呼び出し側は kind を直接見ず `Page::in_*` ヘルパを通す
-    pub generated: Option<GeneratedKind>,
+    /// 呼び出し側は種別を直接見ず `Page::in_*` ヘルパを通す
+    Generated(GeneratedKind),
+}
+
+/// 原稿のページ（合成ページを除く）を、原稿のファイルのパスと一緒に順に返す。
+/// lint・fmt・インクルードの検査・リンク元・抑制・件数の集計など、原稿を扱う処理は
+/// これでたどる（書き込み先のパスはここか [`Page::source_file`] からしか得られない）
+pub fn source_pages(pages: &[Page]) -> impl Iterator<Item = (&Page, &Path)> {
+    pages
+        .iter()
+        .filter_map(|page| page.source_file().map(|src| (page, src)))
 }
 
 /// ビルド時に合成されるページの種別
@@ -193,25 +213,41 @@ impl GeneratedKind {
 }
 
 impl Page {
-    /// 合成ページか（`page.src` が実在しない）。`setoka fmt` / `lint --fix` の
-    /// 書き込み防止・lint / 診断の除外・`edit_url` 抑止・集計行の分母はこれを見る
+    /// 原稿のファイルの絶対パス。合成ページは `None`（ファイルが無い）
+    pub fn source_file(&self) -> Option<&Path> {
+        match &self.origin {
+            PageOrigin::File(src) => Some(src),
+            PageOrigin::Generated(_) => None,
+        }
+    }
+
+    /// 合成ページの種別。原稿のページは `None`
+    pub fn generated(&self) -> Option<GeneratedKind> {
+        match self.origin {
+            PageOrigin::File(_) => None,
+            PageOrigin::Generated(kind) => Some(kind),
+        }
+    }
+
+    /// 合成ページか。1 ページについての条件（`edit_url` の抑止・読了時間・nav の並び順など）に
+    /// 使う。ページの一覧から原稿だけを取るときは [`source_pages`] を使う
     pub fn is_generated(&self) -> bool {
-        self.generated.is_some()
+        matches!(self.origin, PageOrigin::Generated(_))
     }
 
     /// サイドバー nav（と、その派生の pager・パンくず）に載せるか
     pub fn in_nav(&self) -> bool {
-        self.generated.is_none_or(GeneratedKind::in_listings)
+        self.generated().is_none_or(GeneratedKind::in_listings)
     }
 
     /// 検索インデックスに載せるか（frontmatter の `search: false` も見る）
     pub fn in_search_index(&self) -> bool {
-        self.frontmatter.search && self.generated.is_none_or(GeneratedKind::in_listings)
+        self.frontmatter.search && self.generated().is_none_or(GeneratedKind::in_listings)
     }
 
     /// sitemap.xml に載せるか
     pub fn in_sitemap(&self) -> bool {
-        self.generated.is_none_or(GeneratedKind::in_listings)
+        self.generated().is_none_or(GeneratedKind::in_listings)
     }
 
     /// ページ単位 Markdown（`md_rel_path()`）を出力するか。`site_page_md` はサイト全体の
@@ -221,7 +257,7 @@ impl Page {
     pub fn emits_page_md(&self, site_page_md: bool) -> bool {
         site_page_md
             && self.frontmatter.page_md
-            && self.generated.is_none_or(GeneratedKind::in_listings)
+            && self.generated().is_none_or(GeneratedKind::in_listings)
     }
 
     /// 出力ファイルの相対パス（pretty URL: `route + "index.html"`）
@@ -292,5 +328,63 @@ impl SiteModel {
             })
             .collect();
         crate::BuildCache::sha256_hex_parts(&[lines.join("\n").as_bytes()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(rel: &str, origin: PageOrigin) -> Page {
+        Page {
+            origin,
+            rel: PathBuf::from(rel),
+            route: String::new(),
+            frontmatter: Frontmatter::default(),
+            title: "t".to_string(),
+            toc: Vec::new(),
+            labels: Vec::new(),
+            crossref_offset: Default::default(),
+            source: "# t\n".to_string(),
+        }
+    }
+
+    #[test]
+    fn 原稿のページだけをパスと一緒に返す() {
+        let pages = vec![
+            page("a.md", PageOrigin::File(PathBuf::from("/content/a.md"))),
+            page(
+                "glossary.md",
+                PageOrigin::Generated(GeneratedKind::Glossary),
+            ),
+            page("b.md", PageOrigin::File(PathBuf::from("/content/b.md"))),
+            page("search.md", PageOrigin::Generated(GeneratedKind::Search)),
+        ];
+        let got: Vec<(&Path, &Path)> = source_pages(&pages)
+            .map(|(page, src)| (page.rel.as_path(), src))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Path::new("a.md"), Path::new("/content/a.md")),
+                (Path::new("b.md"), Path::new("/content/b.md")),
+            ]
+        );
+    }
+
+    #[test]
+    fn 合成ページは原稿のパスを持たない() {
+        let generated = page(
+            "glossary.md",
+            PageOrigin::Generated(GeneratedKind::Glossary),
+        );
+        assert_eq!(generated.source_file(), None);
+        assert_eq!(generated.generated(), Some(GeneratedKind::Glossary));
+        assert!(generated.is_generated());
+
+        let file = page("a.md", PageOrigin::File(PathBuf::from("/content/a.md")));
+        assert_eq!(file.source_file(), Some(Path::new("/content/a.md")));
+        assert_eq!(file.generated(), None);
+        assert!(!file.is_generated());
     }
 }

@@ -152,7 +152,7 @@ mod tests {
 
     fn page(rel: &str, route: &str) -> Page {
         Page {
-            src: PathBuf::from("/tmp").join(rel),
+            origin: setoka_core::PageOrigin::File(PathBuf::from("/tmp").join(rel)),
             rel: PathBuf::from(rel),
             route: route.to_string(),
             frontmatter: Frontmatter::default(),
@@ -160,7 +160,6 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
-            generated: None,
             source: String::new(),
         }
     }

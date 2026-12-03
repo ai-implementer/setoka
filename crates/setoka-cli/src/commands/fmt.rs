@@ -24,9 +24,10 @@ pub fn run(cx: &crate::cx::Cx, check: bool, diff: bool) -> anyhow::Result<ExitCo
     let pages = setoka_core::build_source_pages(&rc.content_dir, &rc.config.input.ignore, &opts)?;
 
     let mut changed = 0usize;
-    // 合成ページ（用語集）は原稿ではないので整形対象外。**ガードが無いと
-    // `fs::write` が実在しない content/glossary.md を新規作成してしまう**
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    // 合成ページ（用語集）は原稿ではないので整形対象外。書き込み先のパスは原稿のページにしか
+    // 無い（`source_pages`。以前は否定のフィルタで外していて、外し忘れると実在しない
+    // content/glossary.md を新規作成した）
+    for (page, src) in setoka_core::source_pages(&pages) {
         let formatted = setoka_core::format_document(page, &opts)?;
         // 改行コードだけの違いは差分にしない（整形結果は原稿の改行コードで返る。Windows の git は
         // 既定で CRLF で取り出すので、LF で比べると全ファイルが差分になっていた。Phase 87）
@@ -34,14 +35,14 @@ pub fn run(cx: &crate::cx::Cx, check: bool, diff: bool) -> anyhow::Result<ExitCo
             continue;
         }
         changed += 1;
-        let display = diff_path(root, &page.src);
+        let display = diff_path(root, src);
         if diff {
             // ファイル単位で 1 回だけ書く（行ごとに書くと遅く、SIGPIPE の窓も増える）
             crate::out::str(&unified_diff(&display, &page.source, &formatted));
         } else if check {
             outln!("{display}");
         } else {
-            super::rewrite_source(&page.src, &page.source, &formatted)?;
+            super::rewrite_source(src, &page.source, &formatted)?;
             outln!("整形: {display}");
         }
     }
@@ -59,7 +60,7 @@ pub fn run(cx: &crate::cx::Cx, check: bool, diff: bool) -> anyhow::Result<ExitCo
             // 集計行は原稿の数を出す（合成した用語集ページは整形対象外）
             outln!(
                 "整形の必要はありません（{} ページ）",
-                pages.iter().filter(|p| !p.is_generated()).count()
+                setoka_core::source_pages(&pages).count()
             );
         } else {
             outln!("{changed} ファイルを整形しました");

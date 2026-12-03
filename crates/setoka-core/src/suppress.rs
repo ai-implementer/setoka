@@ -63,9 +63,9 @@ pub fn apply_suppressions(
 
     // rel → 抑制ルール集合（重複エントリはここで畳む。合成ページは
     // frontmatter を持たないので lint_disable は常に空 = 自然に対象外）
-    let by_page: HashMap<&Path, BTreeSet<&str>> = pages
-        .iter()
-        .filter(|p| !p.is_generated() && !p.frontmatter.lint_disable.is_empty())
+    let by_page: HashMap<&Path, BTreeSet<&str>> = crate::source_pages(pages)
+        .map(|(p, _)| p)
+        .filter(|p| !p.frontmatter.lint_disable.is_empty())
         .map(|p| {
             (
                 p.rel.as_path(),
@@ -81,9 +81,9 @@ pub fn apply_suppressions(
     // 行単位（コメント）の収集。全ページの再パースを避けるため文字列ガードで絞る
     // （`<!--setoka-lint-`（空白なし）も受理するので接頭辞 `setoka-lint-` で見る。
     // コードブロック内の偽陽性は再パース 1 回のコストで済む）
-    let by_page_comments: HashMap<&Path, PageComments> = pages
-        .iter()
-        .filter(|p| !p.is_generated() && p.source.contains("setoka-lint-"))
+    let by_page_comments: HashMap<&Path, PageComments> = crate::source_pages(pages)
+        .map(|(p, _)| p)
+        .filter(|p| p.source.contains("setoka-lint-"))
         .map(|p| (p.rel.as_path(), collect_page_comments(&p.source, opts)))
         .collect();
 
@@ -163,7 +163,7 @@ pub fn apply_suppressions(
 
     // パス 2a: 行コメントの検証（壊れたコメント・未知名・抑制不可名・未使用）。
     // span はすべてコメント自身を指す
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    for (page, _) in crate::source_pages(pages) {
         let Some(pc) = by_page_comments.get(page.rel.as_path()) else {
             continue;
         };
@@ -217,9 +217,9 @@ pub fn apply_suppressions(
     // パス 2b: `lintDisable` 自身の検証（未知名・抑制不可名・未使用）。
     // 抑制が「黙って効かない」のは設定の未知キーと同じ事故クラスなので
     // 無視せず警告する
-    for page in pages
-        .iter()
-        .filter(|p| !p.is_generated() && !p.frontmatter.lint_disable.is_empty())
+    for page in crate::source_pages(pages)
+        .map(|(p, _)| p)
+        .filter(|p| !p.frontmatter.lint_disable.is_empty())
     {
         let fm = markdown::frontmatter_raw(&page.source, opts);
         let entries: BTreeSet<&str> = page

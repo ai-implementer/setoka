@@ -18,7 +18,7 @@ pub(crate) fn report(rc: &ResolvedConfig, site: &SiteModel, record: &OutputRecor
         tracing::warn!("{message}");
     }
     // ページが 0 件のときは warn_if_no_pages が知らせる（重ねて言わない）
-    if site.pages.iter().any(|p| !p.is_generated())
+    if setoka_core::source_pages(&site.pages).next().is_some()
         && let Some(message) = top_page_problem(rc, site, record)
     {
         tracing::warn!("{message}");
@@ -64,10 +64,9 @@ fn top_page_source(census: &MarkdownCensus, site: &SiteModel) -> TopPageSource {
     } else {
         IndexMd::Missing
     };
-    let misnamed = site
-        .pages
-        .iter()
-        .filter(|p| !p.is_generated() && p.rel.parent() == Some(Path::new("")))
+    let misnamed = setoka_core::source_pages(&site.pages)
+        .map(|(p, _)| p)
+        .filter(|p| p.rel.parent() == Some(Path::new("")))
         .filter_map(|p| {
             let name = p.rel.file_name()?.to_str()?;
             let looks_top =
@@ -173,13 +172,13 @@ fn user_file(kind: OutputKind, rel: &str, input: &str) -> String {
 fn summary_line(site: &SiteModel, record: &OutputRecord) -> String {
     let mut parts = Vec::new();
 
-    let sources = site.pages.iter().filter(|p| !p.is_generated()).count();
+    let sources = setoka_core::source_pages(&site.pages).count();
     let mut breakdown = vec![format!("原稿 {sources}")];
     for (kind, label) in [
         (GeneratedKind::Glossary, "用語集"),
         (GeneratedKind::Search, "検索結果ページ"),
     ] {
-        if site.pages.iter().any(|p| p.generated == Some(kind)) {
+        if site.pages.iter().any(|p| p.generated() == Some(kind)) {
             breakdown.push(label.to_string());
         }
     }

@@ -7,7 +7,7 @@
 //! 修正できない違反（見出し規約等）は従来どおり報告して終了コード 1
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use setoka_core::{Diagnostic, Page};
@@ -23,7 +23,7 @@ const MAX_FIX_ROUNDS: usize = 10;
 struct FixOutcome {
     /// 適用した修正の件数（全ラウンドの合計）
     applied: usize,
-    /// 書き換えた原稿（`Page::src`）
+    /// 書き換えた原稿（`Page::source_file`）
     files: BTreeSet<PathBuf>,
     /// 書き換えたラウンドの数（何も直らなかった最後のラウンドは数えない）
     rounds: usize,
@@ -40,14 +40,14 @@ fn fix_until_stable(
     max_rounds: usize,
     mut load: impl FnMut() -> anyhow::Result<Vec<Page>>,
     mut fixable: impl FnMut(&[Page]) -> anyhow::Result<Vec<Diagnostic>>,
-    mut write: impl FnMut(&Page, &str) -> anyhow::Result<()>,
+    mut write: impl FnMut(&Page, &Path, &str) -> anyhow::Result<()>,
 ) -> anyhow::Result<FixOutcome> {
     let mut outcome = FixOutcome::default();
     for _ in 0..max_rounds {
         let pages = load()?;
         let diags = fixable(&pages)?;
         let mut applied_this_round = 0usize;
-        for page in pages.iter().filter(|p| !p.is_generated()) {
+        for (page, src) in setoka_core::source_pages(&pages) {
             let page_diags: Vec<Diagnostic> = diags
                 .iter()
                 .filter(|d| d.rel == page.rel && d.fix.is_some())
@@ -61,9 +61,9 @@ fn fix_until_stable(
             if applied == 0 || fixed == page.source {
                 continue;
             }
-            write(page, &fixed)?;
+            write(page, src, &fixed)?;
             applied_this_round += applied;
-            outcome.files.insert(page.src.clone());
+            outcome.files.insert(src.to_path_buf());
         }
         if applied_this_round == 0 {
             break; // 不動点（fix 対象なし or 全て適用不能）
@@ -108,7 +108,7 @@ pub fn run(cx: &crate::cx::Cx, fix: bool, format: diag::Format) -> anyhow::Resul
                         .diags,
                 )
             },
-            |page, fixed| super::rewrite_source(&page.src, &page.source, fixed),
+            |page, src, fixed| super::rewrite_source(src, &page.source, fixed),
         )?
     } else {
         FixOutcome::default()
@@ -161,7 +161,7 @@ pub fn run(cx: &crate::cx::Cx, fix: bool, format: diag::Format) -> anyhow::Resul
             root,
             content_dir: &rc.content_dir,
             // 集計行は原稿の数を出す（合成した用語集ページは数えない）
-            pages: pages.iter().filter(|p| !p.is_generated()).count(),
+            pages: setoka_core::source_pages(&pages).count(),
             suppressed,
             disabled,
             // lint は外部リンクを見ない（check の opt-in だけ）
@@ -223,10 +223,10 @@ mod tests {
     }
 
     /// 書いた回数を数えながら原稿へ書く
-    fn writer(count: &Cell<usize>) -> impl FnMut(&Page, &str) -> anyhow::Result<()> + '_ {
-        move |page, fixed| {
+    fn writer(count: &Cell<usize>) -> impl FnMut(&Page, &Path, &str) -> anyhow::Result<()> + '_ {
+        move |_page, src, fixed| {
             count.set(count.get() + 1);
-            std::fs::write(&page.src, fixed)?;
+            std::fs::write(src, fixed)?;
             Ok(())
         }
     }
