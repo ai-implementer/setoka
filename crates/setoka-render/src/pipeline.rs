@@ -215,7 +215,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
         .site
         .pages
         .iter()
-        .any(|p| p.generated == Some(GeneratedKind::Search))
+        .any(|p| p.generated() == Some(GeneratedKind::Search))
         .then(|| shared.env.get_template("search.jinja"))
         .transpose()?;
     let resolver = UrlResolver::new(&rc.base_url, params.site);
@@ -225,7 +225,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
         .site
         .pages
         .iter()
-        .find(|p| p.generated == Some(GeneratedKind::Search))
+        .find(|p| p.generated() == Some(GeneratedKind::Search))
         .map(|p| resolver.page_url(&p.route));
     // 結果ページで 1 回に表示する件数。0 は 1 へ丸める（shard 設定と同じ流儀）
     let search_page_size = cfg.search.page_size.max(1);
@@ -393,7 +393,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
                 .map(|tpl| tpl.replace("{path}", &setoka_core::urlpath::encode_path(&rel_key)));
             // 検索結果ページだけ専用テンプレート。コンテキストは共通の 1 個
             // （search_page_size は search.jinja だけが使い、page.jinja は無視する）
-            let tpl = match page.generated {
+            let tpl = match page.generated() {
                 Some(GeneratedKind::Search) => search_template
                     .as_ref()
                     .expect("Search ページが pages に居るなら解決済み"),

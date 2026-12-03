@@ -94,7 +94,7 @@ pub(crate) fn check_links(
     // 合成ページ（用語集）は**リンク先としてだけ**有効にする。上の by_rel / by_route
     // には入れて `[用語集](../glossary.md#api)` を解決可能にしつつ、リンク元としては
     // 見ない（辞書の説明文に書かれたリンクを実在しないファイルの診断として出さない）
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    for (page, _) in crate::source_pages(pages) {
         for link in markdown::extract_link_refs(&page.source, opts) {
             // http / https は到達性検査（opt-in）へ回す。mailto / tel / 他スキームは
             // 検査しようがないので捨てる（従来どおり）

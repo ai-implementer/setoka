@@ -100,7 +100,7 @@ pub fn validate_includes(pages: &[Page], root: &Path, opts: &MarkdownOptions) ->
     let mut diags = Vec::new();
     // 合成ページ（用語集）はフェンスを含まないが、実在しないファイルを指す診断を
     // 構造的に出さないため入口で外す（他の検証と同じ規律）
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    for (page, _) in crate::source_pages(pages) {
         for inc in collect_include_specs(&page.source, opts) {
             let diag = |message: String| {
                 Diagnostic::new(
@@ -218,7 +218,7 @@ pub fn resolve_spec_source<'a>(
 /// 担当する（同じ失敗を二重に報告しない分担）
 pub fn validate_spec_refs(pages: &[Page], root: &Path, opts: &MarkdownOptions) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    for (page, _) in crate::source_pages(pages) {
         for fence in markdown::extract_fence_blocks(&page.source, opts) {
             if !fence.lang.as_deref().is_some_and(crate::is_spec_lang) {
                 continue;
@@ -421,7 +421,7 @@ mod tests {
     /// validate_includes 用の最小ページ
     fn page_with(source: &str) -> crate::Page {
         crate::Page {
-            src: std::path::PathBuf::from("/content/index.md"),
+            origin: crate::PageOrigin::File(std::path::PathBuf::from("/content/index.md")),
             rel: std::path::PathBuf::from("index.md"),
             route: String::new(),
             frontmatter: crate::Frontmatter::default(),
@@ -429,7 +429,6 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
-            generated: None,
             source: source.to_string(),
         }
     }

@@ -187,7 +187,8 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
 ### 109 合成ページの型 ⬜
 
 **概要**: 合成ページ（用語集・検索結果ページ）の `Page.src` を、実在するファイルのパスとして取り出せなくする（10-12
-レビューの R7）。書き込みや診断の経路で除外を書き忘れたら、コンパイルが止まるようにする。出力は変えない。
+レビューの R7）。書き込みの経路で除外を書き忘れたらコンパイルが止まるようにし、原稿を扱う処理は原稿だけを返す関数で
+ページの一覧をたどる（v0.23 の計画では診断の経路もコンパイルで止める書き方だった。下の「やったこと」）。出力は変えない。
 
 - 現状: 合成ページの `Page.src` は実在しないパスで、`fmt` / `lint --fix` の書き込み・lint・診断のリンク元などから
   外すのは、否定のフィルタ（`!….is_generated()`）の 24 か所（上の「現状の確認」）。書き忘れてもコンパイルが通る
@@ -199,6 +200,30 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   リンク元の表示などパスの文字列だけが要る所（`rel`）をどうするか
 - 非互換と注意: なし（出力を変えない）
 - 工数: 中
+- 決定（12-02。ユーザが推奨案で決めた）
+  - `src` と `generated` を `pub origin: PageOrigin { File(PathBuf), Generated(GeneratedKind) }` の 1 つにする。
+    パスは `source_file() -> Option<&Path>` か `origin` の網羅の match でしか取れない。種別は `generated()`
+  - 原稿を扱う処理は、setoka-core の `source_pages(pages)`（原稿のページとパスの組を返す）でページの一覧をたどる。
+    1 ページについての条件（編集リンク・読了時間・nav の並び順など）は `is_generated()` のまま
+  - `rel` は両方のページに残す（合成ページの `rel` は設定の route から作った名前で、route の衝突の診断などに使う）
+- やったこと
+  - `Page.origin`・`PageOrigin`・`Page::source_file` / `generated`・`source_pages`（setoka-core の model.rs）。
+    `src` を読んでいたのは fmt と lint --fix の書き込みだけで、どちらも `source_pages` が返すパスで書く
+    （lint --fix の書き込みの関数は `(ページ, パス, 本文)` を受ける）
+  - 否定のフィルタ 24 か所のうち 20 か所を `source_pages` に替えた（一覧の否定のフィルタ 19 か所 = setoka-core 9・
+    setoka-render 1・setoka-cli 9 と、check の文書規約と整形差分のループ（`collect.rs`。1 ページずつ `!is_generated()` を
+    見ていた））。残り 4 か所は 1 ページについての条件で `is_generated()` のまま（`aliases.rs` の
+    `validate_url_case` の 2 か所・`pipeline.rs` の編集リンク・`context.rs` の読了時間）
+  - **コンパイルで止まるのは原稿のパスを使う所だけ**（書き込み）。`source_file()` が `Option` を返すので、合成ページを
+    考えずにパスへ書くとコンパイルが通らない。一覧から合成ページを外すのは、`source_pages` を使う決まり（CLAUDE.md）で、
+    `build_source_pages` の結果（合成ページを含む）をそのままたどっても診断の経路はコンパイルが通る
+  - テスト: `source_pages` が原稿だけをパスと一緒に返すこと・合成ページは原稿のパスを持たないこと（model.rs）。
+    テスト 1,229 件（前より 2 件増）。スナップショットとキャッシュの指紋は変わらない
+  - 確認: main（0b147e8）の setoka と今の setoka で、docs（312 ファイル）・雛形のサイト（91 ファイル）・108 の試験用の
+    プロジェクトの dist とビルドのログ、試験用のプロジェクトと docs の `check --format json`、試験用のプロジェクトの
+    `lint --format json` と `fmt --check` の出力がバイト単位で同じ。用語集のあるプロジェクトで `fmt` と `lint --fix` を
+    実行しても `content/glossary.md` を作らない
+  - CLAUDE.md の「合成ページ」と「fmt と診断」の節を直した
 
 ### 110 小さい整理 ⬜
 
@@ -514,8 +539,8 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
     数える・用語集は他の適用の後、の制約が記法をまたぐため）。本体は約 150 行になる見込み
   - あわせて CLAUDE.md の「`markdown/mod.rs` が comrak を触る唯一の場所」を「markdown/ 配下だけ」に
     直す（実際は 6 ファイル。**10-12 に確認**）
-- ⬜ **R7 合成ページの `Page.src` は実在しないパスで、除外は否定のフィルタに頼っている**（v0.23 Phase 109）
-  （工数: 中。**10-12 に確認**（件数））
+- ~~**R7 合成ページの `Page.src` は実在しないパスで、除外は否定のフィルタに頼っている**~~ → v0.23 Phase 109
+  （工数: 中。**10-12 に確認**（件数）。12-02。`Page.origin: PageOrigin` にし、原稿のパスは `source_file()` と `source_pages` からだけ取れる）
   - `!p.is_generated()` / `!page.is_generated()` が 21 か所。書き込みや診断の経路を足すときに
     フィルタを書き忘れてもコンパイルが通る
   - 対処案: `PageOrigin { File(PathBuf), Generated(GeneratedKind) }` にし、ファイルのパスは

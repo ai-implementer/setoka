@@ -70,15 +70,15 @@ pub(crate) fn collect(
     let mut diags = Vec::new();
 
     if check {
-        for page in pages {
+        // 原稿だけを見る（合成ページは文書規約の対象外で、`setoka fmt` でも直せないので
+        // 整形差分を報告しても直しようがない）
+        for (page, _) in setoka_core::source_pages(pages) {
             // 文書規約
             diags.extend(setoka_core::lint_page(page, opts, &lint)?);
-            // fmt 差分（ファイル単位・位置なし）。合成ページは `setoka fmt` の
-            // 対象外なので差分を報告しても直しようがない。`--no-fmt` なら見ない
+            // fmt 差分（ファイル単位・位置なし）。`--no-fmt` なら見ない
             // （fmt は error のまま外せないので、既存の原稿を持ち込むと全ファイルが赤になる）。
             // 改行コードだけの違いは差分にしない（Windows の git は CRLF で取り出す。Phase 87）
             if fmt
-                && !page.is_generated()
                 && !setoka_core::same_ignoring_line_endings(
                     &setoka_core::format_document(page, opts)?,
                     &page.source,

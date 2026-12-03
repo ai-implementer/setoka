@@ -43,7 +43,7 @@ pub fn run(
         &diag::Context {
             root: &rc.root,
             content_dir: &rc.content_dir,
-            pages: pages.iter().filter(|p| !p.is_generated()).count(),
+            pages: setoka_core::source_pages(&pages).count(),
             suppressed,
             disabled,
             skipped,

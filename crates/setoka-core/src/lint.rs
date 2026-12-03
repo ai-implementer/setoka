@@ -143,7 +143,7 @@ fn check_katakana_choon(pages: &[Page], opts: &MarkdownOptions, out: &mut Vec<Di
     let mut tally = hebesu::ChoonTally::new();
     // 合成ページ（用語集）は原稿ではないので、多数決の母数にも報告先にもしない
     // （[`lint_page`] と同じ理由）
-    for page in pages.iter().filter(|p| !p.is_generated()) {
+    for (page, _) in crate::source_pages(pages) {
         for (text, span) in &markdown::extract_text_spans(&page.source, opts) {
             tally.add(text, (&page.rel, *span));
         }

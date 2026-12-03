@@ -437,7 +437,7 @@ pub(crate) fn render_body_html(
     // 1〜6 はいずれも兄弟順を保つので、ここでの再帰順 = 文書順 = 初出の順になる。
     // 用語集ページ自身は置換しない（説明文の中で自分の用語が光るのは無意味）。
     // 検索結果ページ等の他の合成ページは対象のまま（本文がほぼ無いので実質無影響）
-    if page.generated != Some(crate::model::GeneratedKind::Glossary) {
+    if page.generated() != Some(crate::model::GeneratedKind::Glossary) {
         glossary::insert_abbr(&arena, root, &opts.glossary);
     }
 

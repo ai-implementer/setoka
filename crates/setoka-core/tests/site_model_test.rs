@@ -799,7 +799,7 @@ fn 検索結果ページが合成されナビには載らない() {
 
     let site = build_site_model(dir.path(), &[], &opts).unwrap();
     let page = site.pages.iter().find(|p| p.is_generated()).unwrap();
-    assert_eq!(page.generated, Some(setoka_core::GeneratedKind::Search));
+    assert_eq!(page.generated(), Some(setoka_core::GeneratedKind::Search));
     assert_eq!(page.route, "search/");
     assert_eq!(page.rel, Path::new("search.md"));
     assert_eq!(page.title, "検索");
@@ -869,7 +869,7 @@ fn 用語集と検索結果ページは共存できる() {
         ..glossary_opts(&[("SSG", "Static Site Generator")], "glossary")
     };
     let site = build_site_model(dir.path(), &[], &opts).unwrap();
-    let kinds: Vec<_> = site.pages.iter().filter_map(|p| p.generated).collect();
+    let kinds: Vec<_> = site.pages.iter().filter_map(|p| p.generated()).collect();
     // 順序固定（routesKey のバイト安定のため用語集 → 検索）
     assert_eq!(
         kinds,
