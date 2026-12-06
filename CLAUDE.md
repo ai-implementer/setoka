@@ -484,14 +484,17 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 
 ### 合成ページ
 
-- **合成ページ（`Page.generated: Option<GeneratedKind>` = 用語集・検索結果ページ）は
+- **合成ページ（`Page.origin` が `PageOrigin::Generated(GeneratedKind)` = 用語集・検索結果ページ）は
   「リンク先としてだけ」有効にする**
   - `build_site_model` と `build_source_pages` の両方に混ぜてあるので route 衝突検査・
-    linkcheck のターゲット・routesKey は無料で効く
-  - ただし **`page.src` は実在しない**。`fs::write(&page.src)` する fmt / lint --fix は
-    必ず除外する（`fs::write` は新規作成するので、忘れると `setoka fmt` が
-    `content/glossary.md` を実体化する）
-  - lint・整形差分・診断のリンク元・集計行のページ数も同様（機械的な除外は `is_generated()`）
+    linkcheck のターゲット・routesKey は追加の配線なしで有効になる
+  - ただし **合成ページには原稿のファイルが無い**。原稿のパスは `PageOrigin::File` だけが持ち、
+    `Page::source_file()`（`Option<&Path>`）か `setoka_core::source_pages`（原稿のページとパスの組）
+    からしか取れない（v0.23 Phase 109。10-12 レビューの R7。以前は `page.src` が実在しないパスで、
+    fmt / lint --fix が除外を忘れると `content/glossary.md` を新規作成した）
+  - lint・整形差分・診断のリンク元・集計行のページ数など、**原稿を扱う処理はページの一覧を
+    `source_pages` でたどる**（否定のフィルタ `!is_generated()` を書かない）。1 ページについての条件
+    （編集リンク・読了時間・nav の並び順）は `is_generated()` のまま
   - **集約（nav・検索索引・sitemap・ページ単位 .md）に載せるかは種別で違う** —
     用語集は載る・検索結果ページは載らない
   - 判定は `Page::in_nav / in_search_index / in_sitemap / emits_page_md` に集約してあり、
@@ -543,7 +546,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
     そろってしまう（PR #54 のレビュー指摘）
 - **原稿への書き込みは `commands::rewrite_source` を必ず通す**（fmt / lint --fix。Phase 85）。
   一時ファイル → rename・パーミッションの引き継ぎ・読み込み後に変わった原稿は書かない、の 3 つを
-  内包している。`fs::write(&page.src, …)` を直に書かない。**一時ファイルを固定名で作らない** =
+  内包している。`fs::write(src, …)` で原稿のパスへ直に書かない。**一時ファイルを固定名で作らない** =
   `create_new` で排他的に、Unix では作成時から 600 で作る（固定名へ書くと置かれたリンクを辿る・
   既定の権限で作ると本文を書いてから権限を戻すまで他人が読める。PR #47 の指摘。rename の
   行き先の一時名も、まだ何も無い名前を選ぶ）
