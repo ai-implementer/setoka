@@ -39,7 +39,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use aliases::{alias_routes, validate_aliases, validate_url_case};
-pub use cache::{BuildCache, CacheStats, CachedBody, CachedMeta, CachedSection};
+pub use cache::{BuildCache, CacheStats, CachedBody, CachedMeta, CachedSection, SourceHash};
 pub use diagnostics::{DiagBase, Diagnostic, Severity};
 pub use error::{CoreError, FrontmatterProblem};
 pub use include::{
@@ -401,18 +401,12 @@ fn load_pages_cached(
             path: file.abs.clone(),
             source,
         })?;
-        let rel_key = file
-            .rel
-            .iter()
-            .map(|c| c.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let source_hash = cache.map(|_| BuildCache::source_hash(&source));
+        let source_hash = cache.map(|_| cache::SourceHash::of(&source));
 
         // キャッシュヒットならメタ抽出（comrak パース）をスキップ
         let cached = cache
-            .zip(source_hash.as_deref())
-            .and_then(|(c, h)| c.meta(&rel_key, h));
+            .zip(source_hash.as_ref())
+            .and_then(|(c, h)| c.meta(&file.rel, h));
         let (frontmatter, title, toc, labels) = match cached {
             Some(meta) => (meta.frontmatter, meta.title, meta.toc, meta.labels),
             None => {
@@ -430,9 +424,9 @@ fn load_pages_cached(
                     .clone()
                     .or(meta.first_h1)
                     .unwrap_or_else(|| scan::stem_title(&file.rel));
-                if let Some((c, h)) = cache.zip(source_hash.as_deref()) {
+                if let Some((c, h)) = cache.zip(source_hash.as_ref()) {
                     c.store_meta(
-                        &rel_key,
+                        &file.rel,
                         h,
                         cache::CachedMeta {
                             frontmatter: meta.frontmatter.clone(),

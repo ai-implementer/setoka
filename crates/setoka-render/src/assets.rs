@@ -157,11 +157,7 @@ fn copy_tree(
             .path()
             .strip_prefix(src)
             .expect("walkdir は src 配下のみ返す");
-        let rel = rel
-            .iter()
-            .map(|c| c.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
+        let rel = setoka_core::urlpath::rel_to_slash(rel);
         let dest_rel = if dest_prefix.is_empty() {
             rel
         } else {

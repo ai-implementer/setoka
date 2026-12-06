@@ -73,14 +73,11 @@ pub fn run(cx: &crate::cx::Cx, check: bool, diff: bool) -> anyhow::Result<ExitCo
 /// （`patch -p1` に食わせられる形。診断の path 契約と同じ規律）
 fn diff_path(root: &Path, src: &Path) -> String {
     // ルート外（想定外だが起こりうる）は加工せずそのまま出す。
-    // components() で組み立てると絶対パスの RootDir が "/" として混ざり `//x` になる
+    // `/` 区切りにすると絶対パスの RootDir が "/" として混ざり `//x` になる
     let Ok(rel) = src.strip_prefix(root) else {
         return src.display().to_string();
     };
-    rel.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    setoka_core::urlpath::rel_to_slash(rel)
 }
 
 /// 整形前後の unified diff（同一なら空文字列）。

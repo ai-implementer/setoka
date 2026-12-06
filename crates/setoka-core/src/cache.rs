@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::model::{Frontmatter, TocEntry};
+use crate::urlpath::rel_to_slash;
 
 /// キャッシュフォーマットのバージョン。ビルドロジックが変わって
 /// キャッシュ内容の意味が変わるときに上げる（安全弁）
@@ -282,11 +283,6 @@ impl BuildCache {
         }
     }
 
-    /// sha256 hex（ページキー計算用の共有ヘルパ）
-    pub fn source_hash(source: &str) -> String {
-        hex(&Sha256::digest(source.as_bytes()))
-    }
-
     /// 複数パートを連結した sha256 hex（envKey / routesKey 計算用）
     pub fn sha256_hex_parts(parts: &[&[u8]]) -> String {
         let mut hasher = Sha256::new();
@@ -297,13 +293,14 @@ impl BuildCache {
         hex(&hasher.finalize())
     }
 
-    pub fn meta(&self, rel: &str, source_hash: &str) -> Option<CachedMeta> {
+    pub fn meta(&self, rel: &Path, hash: &SourceHash) -> Option<CachedMeta> {
+        let rel = rel_to_slash(rel);
         let mut inner = self.inner.lock().unwrap();
-        inner.touched.insert(rel.to_string());
+        inner.touched.insert(rel.clone());
         let hit = inner
             .pages
-            .get(rel)
-            .filter(|s| s.entry.source_sha256 == source_hash)
+            .get(&rel)
+            .filter(|s| s.entry.source_sha256 == hash.as_str())
             .and_then(|s| s.entry.meta.clone());
         if hit.is_some() {
             inner.stats.meta_hits += 1;
@@ -311,19 +308,19 @@ impl BuildCache {
         hit
     }
 
-    pub fn store_meta(&self, rel: &str, source_hash: &str, meta: CachedMeta) {
-        self.store(rel, source_hash, |entry| entry.meta = Some(meta));
+    pub fn store_meta(&self, rel: &Path, hash: &SourceHash, meta: CachedMeta) {
+        self.store(&rel_to_slash(rel), hash, |entry| entry.meta = Some(meta));
     }
 
     pub fn body(&self, rel: &Path, source: &str) -> Option<CachedBody> {
-        let rel = rel_str(rel);
-        let hash = Self::source_hash(source);
+        let rel = rel_to_slash(rel);
+        let hash = SourceHash::of(source);
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.clone());
         let hit = inner
             .pages
             .get(&rel)
-            .filter(|s| s.entry.source_sha256 == hash)
+            .filter(|s| s.entry.source_sha256 == hash.as_str())
             .and_then(|s| s.entry.body.clone());
         if hit.is_some() {
             inner.stats.body_hits += 1;
@@ -334,7 +331,7 @@ impl BuildCache {
     }
 
     pub fn store_body(&self, rel: &Path, source: &str, body: CachedBody) {
-        self.store(&rel_str(rel), &Self::source_hash(source), |entry| {
+        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
             entry.body = Some(body)
         });
     }
@@ -347,15 +344,16 @@ impl BuildCache {
         source: &str,
         deps_hash: Option<&str>,
     ) -> Option<Vec<CachedSection>> {
-        let rel = rel_str(rel);
-        let hash = Self::source_hash(source);
+        let rel = rel_to_slash(rel);
+        let hash = SourceHash::of(source);
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.clone());
         let hit = inner
             .pages
             .get(&rel)
             .filter(|s| {
-                s.entry.source_sha256 == hash && s.entry.search_deps_sha256.as_deref() == deps_hash
+                s.entry.source_sha256 == hash.as_str()
+                    && s.entry.search_deps_sha256.as_deref() == deps_hash
             })
             .and_then(|s| s.entry.search.clone());
         match hit.is_some() {
@@ -373,21 +371,21 @@ impl BuildCache {
         sections: Vec<CachedSection>,
     ) {
         let deps = deps_hash.map(str::to_string);
-        self.store(&rel_str(rel), &Self::source_hash(source), |entry| {
+        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
             entry.search = Some(sections);
             entry.search_deps_sha256 = deps;
         });
     }
 
     pub fn llms(&self, rel: &Path, source: &str) -> Option<String> {
-        let rel = rel_str(rel);
-        let hash = Self::source_hash(source);
+        let rel = rel_to_slash(rel);
+        let hash = SourceHash::of(source);
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.clone());
         let hit = inner
             .pages
             .get(&rel)
-            .filter(|s| s.entry.source_sha256 == hash)
+            .filter(|s| s.entry.source_sha256 == hash.as_str())
             .and_then(|s| s.entry.llms.clone());
         if hit.is_some() {
             inner.stats.llms_hits += 1;
@@ -396,14 +394,14 @@ impl BuildCache {
     }
 
     pub fn store_llms(&self, rel: &Path, source: &str, normalized: String) {
-        self.store(&rel_str(rel), &Self::source_hash(source), |entry| {
+        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
             entry.llms = Some(normalized)
         });
     }
 
-    /// source_hash が変わっていたら他の派生物を巻き添えにせず**エントリごと作り直す**
+    /// 原稿のハッシュが変わっていたら他の派生物を巻き添えにせず**エントリごと作り直す**
     /// （古い source の派生物を混在させない）
-    fn store(&self, rel: &str, source_hash: &str, update: impl FnOnce(&mut PageCacheEntry)) {
+    fn store(&self, rel: &str, hash: &SourceHash, update: impl FnOnce(&mut PageCacheEntry)) {
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.to_string());
         let state = inner
@@ -412,7 +410,7 @@ impl BuildCache {
             .or_insert_with(|| PageState {
                 entry: PageCacheEntry {
                     rel: rel.to_string(),
-                    source_sha256: source_hash.to_string(),
+                    source_sha256: hash.as_str().to_string(),
                     meta: None,
                     body: None,
                     search: None,
@@ -421,10 +419,10 @@ impl BuildCache {
                 },
                 dirty: true,
             });
-        if state.entry.source_sha256 != source_hash {
+        if state.entry.source_sha256 != hash.as_str() {
             state.entry = PageCacheEntry {
                 rel: rel.to_string(),
-                source_sha256: source_hash.to_string(),
+                source_sha256: hash.as_str().to_string(),
                 meta: None,
                 body: None,
                 search: None,
@@ -463,7 +461,7 @@ impl BuildCache {
         // dirty のみ書き出し
         let mut expected: HashSet<String> = HashSet::new();
         for state in inner.pages.values_mut() {
-            let file = format!("{}.json", Self::source_hash(&state.entry.rel));
+            let file = format!("{}.json", sha256_hex(state.entry.rel.as_bytes()));
             expected.insert(file.clone());
             if state.dirty {
                 crate::output::write_under(&pages_dir, &file, &serde_json::to_vec(&state.entry)?)?;
@@ -499,12 +497,25 @@ impl BuildCache {
     }
 }
 
-/// rel（PathBuf）→ `/` 区切り文字列（キャッシュキー。OS 差を吸収）
-fn rel_str(rel: &Path) -> String {
-    rel.iter()
-        .map(|c| c.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+/// 原稿の SHA-256（hex）。キャッシュのエントリが今の原稿から作ったものかの照合に使う。
+/// ページのパス（キャッシュのキー）と取り違えないよう型を分けている（10-12 レビューの R10。
+/// v0.23 Phase 110 までは `meta(&str, &str)` で、2 つの文字列を入れ替えてもコンパイルが通った）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceHash(String);
+
+impl SourceHash {
+    /// 原稿の本文から作る
+    pub fn of(source: &str) -> Self {
+        Self(sha256_hex(source.as_bytes()))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -608,7 +619,7 @@ mod tests {
         let link = dir
             .path()
             .join("pages")
-            .join(format!("{}.json", BuildCache::source_hash("restored.md")));
+            .join(format!("{}.json", sha256_hex(b"restored.md")));
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
         let cache2 = BuildCache::load(dir.path(), "env1");

@@ -245,6 +245,27 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   drafts・force の bool が 7 段そのまま渡る件も扱うか
 - 非互換と注意: なし（setoka の出力を変えない）
 - 工数: 中（それぞれは小）
+- 決定（12-06。ユーザが推奨案で決めた）
+  - tankan は今の動作のまま、前置き行の処理と SVG のルート要素を `common/` の 1 つずつにまとめる（`title:` の値の扱いは
+    図種ごとに今のまま）。公開 API も出力も変えないので 0.2.3
+  - PR を 2 本に分ける（先に setoka の側、次に tankan の側）
+  - drafts・force の bool も扱う（構造体にまとめる）
+- やったこと（1 本目 = setoka の側）
+  - E4: 手書きの変換 8 か所（`lib.rs`・`cache.rs` の `rel_str`・`pipeline.rs` の 2 か所・`assets.rs`・cli の `build.rs`・
+    `fmt.rs`・`diag.rs`）を `urlpath::rel_to_slash` に替えた（`Path::iter` と `components` は同じ要素を返すので、
+    結果の文字列は変わらない）
+  - `BuildCache::meta` / `store_meta` は `(&Path, &SourceHash)` を受ける（`SourceHash` は原稿の SHA-256 の型。
+    `BuildCache::source_hash`（`String` を返す）は消した）。キャッシュのファイル名とエントリの中身は変えていないので、
+    今までのキャッシュをそのまま読む（main の setoka が作ったキャッシュでヒットすることを確かめた）
+  - `build_once` の索引の設定を `index_params` に出し、同義語の並び（用語の辞書 → 検索の同義語）と値の丸めのテストを
+    2 件足した
+  - `setoka_config::load` の保護対象と文言を 1 つの配列にし、対象ごとの文言のテストを足した
+  - `collect_sections` を `SectionCollector`（閉じたセクションと今のセクションを分けて持つ）にし、`unwrap` を無くした
+  - `--force`・`--drafts` を `BuildFlags` にまとめ、main から `build` / `dev`・`build_once`・`WatchBuild`・
+    `report_problems`・`build_problems` まで渡す（`force` を見るのは最初の `BuildSession::new` だけ）
+  - 確認: テスト 1,232 件（前より 3 件増）。main（e948691）の setoka と今の setoka で、docs（312 ファイル）・雛形の
+    サイト（91 ファイル）・試験用のプロジェクト（用語集・タブ・折りたたみ・断片・draft・用語の辞書・同義語）の dist と
+    ログ（`--drafts` の有無の両方）、`check` / `lint` の JSON、`fmt --check`、`setoka search` の結果がバイト単位で同じ
 
 ### 111 comrak 1.x ⬜
 
@@ -517,7 +538,7 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
 - 10-07 見直し
   - ⬜ **E1 公開 crate（tankan / mikan）の semver 上の危うさ**（工数: 小〜中）
   - ~~**E3 大事な経路のテストが無い**~~ → v0.22 Phase 101
-  - ⬜ **E4 rel を `/` 区切りにする変換が `rel_to_slash` の外に 8 か所ある**（v0.23 Phase 110）
+  - ~~**E4 rel を `/` 区切りにする変換が `rel_to_slash` の外に 8 か所ある**~~ → v0.23 Phase 110（12-06。8 か所とも `rel_to_slash` に替えた）
   - ⬜ **E5 静的ファイルを毎回全バイト読み、ページの sha256 を 1 ページ 4 回計算する**（v0.24 の候補。v0.23 の計画で v0.24 へ移した。11-30 に確定）
   - ~~**E6 ブラウザ側に自動の検証が無い**~~ → v0.22 Phase 100
   - ⬜ **F2 判断点が応答の無いまま推奨案で出荷されている**（工数: 小）
@@ -552,7 +573,7 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
     （テスト以外の `fs::write` / `remove_dir_all` は実装そのものと雛形の 4 か所だけ）
   - 対処案: `clippy.toml` の `disallowed-methods` で禁じ、4 か所だけ許す（前例は `main.rs` の
     `print_stdout`）
-- ⬜ **R10 小さい整理**（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114）
+- ⬜ **R10 小さい整理**（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114。12-06 に setoka の側（build_once・resolve.rs・BuildCache::meta・collect_sections・drafts と force）を片付けた。残りは tankan と `make_excerpt`）
   - `build_once` から、テストの無い同義語の合成と丸め（IndexParams の組み立て）を純関数で出す
   - cli の run 関数（check・lint・search・dev・llms）にテストが 0 件。`lint --fix` の収束ループを
     `fmt.rs` のように純関数に出してテストする

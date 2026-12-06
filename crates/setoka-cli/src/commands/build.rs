@@ -110,12 +110,23 @@ pub(crate) fn load_config(
     Ok(rc)
 }
 
+/// `build` / `dev` のフラグ（`--force`・`--drafts`）。bool のまま main からビルドの奥まで
+/// 何段も渡すと、2 つを取り違えてもコンパイルが通るので 1 つにまとめる（10-12 レビューの R10。
+/// v0.23 Phase 110）
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BuildFlags {
+    /// `--force`: キャッシュと出力マニフェストを捨てて作り直す。最初のセッションを作るとき
+    /// （[`BuildSession::new`]）だけ見る（watch 中の再ビルドでは捨てない）
+    pub(crate) force: bool,
+    /// `--drafts`: draft のページもビルドする（watch 中の再ビルドも同じ）
+    pub(crate) drafts: bool,
+}
+
 pub fn run(
     cx: &crate::cx::Cx,
     watch: bool,
     base_url: Option<String>,
-    force: bool,
-    drafts: bool,
+    flags: BuildFlags,
     port: Option<u16>,
     host: Option<setoka_config::BindAddr>,
 ) -> anyhow::Result<()> {
@@ -134,8 +145,8 @@ pub fn run(
     } else {
         LiveReloadMode::None
     };
-    let mut session = BuildSession::new(&rc, force)?;
-    build_once(&rc, mode, &mut session, drafts)?;
+    let mut session = BuildSession::new(&rc, flags.force)?;
+    build_once(&rc, mode, &mut session, flags)?;
 
     if !watch {
         return Ok(());
@@ -147,7 +158,7 @@ pub fn run(
     let ignore = watch_ignore(&rc)?;
     // session と設定はクロージャへ move してセッション全体で再利用する
     //（キャッシュ・テンプレート Env・ハイライタ・トークナイザ）
-    let mut watcher = WatchBuild::new(rc.clone(), overrides, mode, drafts, session);
+    let mut watcher = WatchBuild::new(rc.clone(), overrides, mode, flags, session);
     let root = rc.root.clone();
     let mut watch_handle = jabara::watch(&paths, ignore, DEBOUNCE, move |changed| {
         tracing::info!(changed = %format_changed(&root, changed), "変更を検知 → 再ビルド");
@@ -174,7 +185,7 @@ pub(crate) struct WatchBuild {
     session: BuildSession,
     overrides: Overrides,
     live_reload: LiveReloadMode,
-    drafts: bool,
+    flags: BuildFlags,
     /// 最後に読み込んだ `setoka.toml` の生テキスト。
     /// 差分があるときだけ読み直す（無変更なら再ビルド 1 回あたり
     /// 小さいファイルの読み込み 1 回で済み、セッション再構築も起きない）
@@ -186,7 +197,7 @@ impl WatchBuild {
         rc: ResolvedConfig,
         overrides: Overrides,
         live_reload: LiveReloadMode,
-        drafts: bool,
+        flags: BuildFlags,
         session: BuildSession,
     ) -> Self {
         // 起動時に読めているので失敗はまず無い（空なら次回の差分判定で読み直す）
@@ -197,7 +208,7 @@ impl WatchBuild {
             session,
             overrides,
             live_reload,
-            drafts,
+            flags,
             config_text,
         }
     }
@@ -206,7 +217,7 @@ impl WatchBuild {
     pub(crate) fn rebuild(&mut self) -> anyhow::Result<()> {
         self.reload_config();
         self.refresh_session_if_env_changed();
-        build_once(&self.rc, self.live_reload, &mut self.session, self.drafts)
+        build_once(&self.rc, self.live_reload, &mut self.session, self.flags)
     }
 
     /// envKey が前回のセッションから変わっていたらセッションを作り直す。
@@ -427,11 +438,44 @@ fn env_key(rc: &ResolvedConfig) -> anyhow::Result<String> {
     ]))
 }
 
+/// 検索の索引の設定を、設定ファイルから組み立てる（10-12 レビューの R10。v0.23 Phase 110 で
+/// `build_once` から出した）。
+///
+/// - 同義語グループ = `lint.terms`（正表記＋ゆれ表記で 1 グループ）＋ `search.synonyms`。
+///   lint が本文を正表記へそろえ、検索がゆれ側を吸収する対の設計（Phase 20）
+/// - 誤字の許容（`max_edits`）は 1 まで、シャードの語数は 1 以上に丸める
+fn index_params(rc: &ResolvedConfig) -> setoka_index::IndexParams {
+    let search = &rc.config.search;
+    let synonyms: Vec<Vec<String>> = rc
+        .config
+        .lint
+        .terms
+        .iter()
+        .map(|(canonical, variants)| {
+            let mut group = vec![canonical.clone()];
+            group.extend(variants.iter().cloned());
+            group
+        })
+        .chain(search.synonyms.iter().cloned())
+        .collect();
+    setoka_index::IndexParams {
+        // 相対パスはプロジェクトルート基準
+        dictionary: search.dictionary.as_ref().map(|p| rc.root.join(p)),
+        typo_enabled: search.typo_tolerance.enabled,
+        max_edits: search.typo_tolerance.max_edits.min(1),
+        max_terms_per_shard: search.shard.max_terms_per_shard.max(1),
+        synonyms,
+        index_code: search.index_code,
+        // コンテンツインクルード（file=）を索引へ展開するための基準
+        project_root: Some(rc.root.clone()),
+    }
+}
+
 pub(crate) fn build_once(
     rc: &ResolvedConfig,
     live_reload: LiveReloadMode,
     session: &mut BuildSession,
-    include_drafts: bool,
+    flags: BuildFlags,
 ) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     session.cache.begin_build();
@@ -447,7 +491,7 @@ pub(crate) fn build_once(
         &rc.config.input.ignore,
         &md_opts,
         Some(&session.cache),
-        include_drafts,
+        flags.drafts,
     )?;
     warn_if_no_pages(rc, &site);
 
@@ -495,35 +539,10 @@ pub(crate) fn build_once(
     // 出すかどうかは render の書き出し・下の掃除と同じ SiteOutput の判断を通す
     let switches = setoka_render::output_switches(rc, live_reload);
     if SiteOutput::SearchIndex.emitted(&switches) {
-        let search = &rc.config.search;
-        // 同義語グループ = lint.terms（正表記＋ゆれ表記で 1 グループ）＋ search.synonyms。
-        // lint が本文を正表記へ寄せ、検索がゆれ側を吸収する対の設計（Phase 20）
-        let synonyms: Vec<Vec<String>> = rc
-            .config
-            .lint
-            .terms
-            .iter()
-            .map(|(canonical, variants)| {
-                let mut group = vec![canonical.clone()];
-                group.extend(variants.iter().cloned());
-                group
-            })
-            .chain(search.synonyms.iter().cloned())
-            .collect();
         setoka_index::build_search_index_with(
             &site,
             &md_opts,
-            &setoka_index::IndexParams {
-                // 相対パスはプロジェクトルート基準
-                dictionary: search.dictionary.as_ref().map(|p| rc.root.join(p)),
-                typo_enabled: search.typo_tolerance.enabled,
-                max_edits: search.typo_tolerance.max_edits.min(1),
-                max_terms_per_shard: search.shard.max_terms_per_shard.max(1),
-                synonyms,
-                index_code: search.index_code,
-                // コンテンツインクルード（file=）を索引へ展開するための基準
-                project_root: Some(rc.root.clone()),
-            },
+            &index_params(rc),
             &rc.output_dir,
             &setoka_index::IndexCtx {
                 cache: Some(&session.cache),
@@ -570,7 +589,7 @@ pub(crate) fn build_once(
 
     // 数えられなくてもビルドは成功のまま（終了コードを変えない。dev では失敗扱いにすると
     // ブラウザの再読み込みまで止まる）
-    if let Err(e) = report_problems(rc, &site, &md_opts, include_drafts, live_reload) {
+    if let Err(e) = report_problems(rc, &site, &md_opts, flags, live_reload) {
         tracing::warn!("リンク切れの件数を数えられませんでした: {e:#}");
     }
     // 上書き・トップページの警告と、何を出したかの 1 行（v0.20 Phase 91）
@@ -683,7 +702,7 @@ fn report_problems(
     rc: &ResolvedConfig,
     site: &setoka_core::SiteModel,
     md_opts: &setoka_core::MarkdownOptions,
-    include_drafts: bool,
+    flags: BuildFlags,
     live_reload: LiveReloadMode,
 ) -> anyhow::Result<()> {
     let BuildProblems {
@@ -691,7 +710,7 @@ fn report_problems(
         links,
         outside,
         includes,
-    } = build_problems(rc, site, md_opts, include_drafts, live_reload)?;
+    } = build_problems(rc, site, md_opts, flags, live_reload)?;
     for d in &case_conflicts {
         tracing::warn!(page = %d.rel.display(), "{}", d.message);
     }
@@ -734,7 +753,7 @@ fn build_problems(
     rc: &ResolvedConfig,
     site: &setoka_core::SiteModel,
     md_opts: &setoka_core::MarkdownOptions,
-    include_drafts: bool,
+    flags: BuildFlags,
     live_reload: LiveReloadMode,
 ) -> anyhow::Result<BuildProblems> {
     use setoka_core::rules;
@@ -744,7 +763,7 @@ fn build_problems(
         &site.pages,
         md_opts,
         &Scope::Build {
-            include_drafts,
+            include_drafts: flags.drafts,
             live_reload,
         },
     )?
@@ -814,15 +833,8 @@ fn collect_git_dates(rc: &ResolvedConfig) -> Option<std::collections::HashMap<St
     }
 
     // repo ルート相対 → content 相対への変換用プレフィクス（例: "content/"）
-    let content_prefix = rc
-        .content_dir
-        .strip_prefix(&rc.root)
-        .ok()?
-        .iter()
-        .map(|c| c.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-        + "/";
+    let content_prefix =
+        setoka_core::urlpath::rel_to_slash(rc.content_dir.strip_prefix(&rc.root).ok()?) + "/";
 
     // 出力は新しいコミット順なので、最初に現れた日付がそのファイルの最終コミット日
     let mut dates = std::collections::HashMap::new();
@@ -860,6 +872,54 @@ mod tests {
             config,
             diagnostics: Vec::new(),
         }
+    }
+
+    #[test]
+    fn 索引の同義語は用語の辞書のあとに検索の同義語を並べる() {
+        let mut rc = resolved(Path::new("/proj"));
+        rc.config.lint.terms = [
+            ("サーバー".to_string(), vec!["サーバ".to_string()]),
+            (
+                "ユーザー".to_string(),
+                vec!["ユーザ".to_string(), "ユーザ―".to_string()],
+            ),
+        ]
+        .into_iter()
+        .collect();
+        rc.config.search.synonyms = vec![vec!["ログイン".to_string(), "サインイン".to_string()]];
+        let params = index_params(&rc);
+        let expected: Vec<Vec<String>> = [
+            &["サーバー", "サーバ"][..],
+            &["ユーザー", "ユーザ", "ユーザ―"],
+            &["ログイン", "サインイン"],
+        ]
+        .iter()
+        .map(|g| g.iter().map(|s| s.to_string()).collect())
+        .collect();
+        assert_eq!(params.synonyms, expected);
+    }
+
+    #[test]
+    fn 索引の設定の値を丸めてパスをルートからにする() {
+        let mut rc = resolved(Path::new("/proj"));
+        rc.config.search.typo_tolerance.max_edits = 3;
+        rc.config.search.shard.max_terms_per_shard = 0;
+        rc.config.search.dictionary = Some("models/custom.model.zst".into());
+        let params = index_params(&rc);
+        assert_eq!(params.max_edits, 1);
+        assert_eq!(params.max_terms_per_shard, 1);
+        assert_eq!(
+            params.dictionary.as_deref(),
+            Some(Path::new("/proj/models/custom.model.zst"))
+        );
+        assert_eq!(params.project_root.as_deref(), Some(Path::new("/proj")));
+
+        // 範囲の中の値はそのまま
+        rc.config.search.typo_tolerance.max_edits = 0;
+        rc.config.search.shard.max_terms_per_shard = 4096;
+        let params = index_params(&rc);
+        assert_eq!(params.max_edits, 0);
+        assert_eq!(params.max_terms_per_shard, 4096);
     }
 
     #[test]
@@ -907,7 +967,7 @@ mod tests {
             rc,
             Overrides::default(),
             LiveReloadMode::None,
-            false,
+            BuildFlags::default(),
             session,
         );
         watch.rebuild().unwrap();
@@ -1067,7 +1127,13 @@ mod tests {
         let build = |force: bool| {
             let rc = setoka_config::load(&root).unwrap();
             let mut session = BuildSession::new(&rc, force).unwrap();
-            build_once(&rc, LiveReloadMode::None, &mut session, false).unwrap();
+            build_once(
+                &rc,
+                LiveReloadMode::None,
+                &mut session,
+                BuildFlags::default(),
+            )
+            .unwrap();
         };
         let dist = root.join("dist");
 
@@ -1118,7 +1184,7 @@ mod tests {
         let build = |mode: LiveReloadMode, force: bool| {
             let rc = setoka_config::load(&root).unwrap();
             let mut session = BuildSession::new(&rc, force).unwrap();
-            build_once(&rc, mode, &mut session, false).unwrap();
+            build_once(&rc, mode, &mut session, BuildFlags::default()).unwrap();
         };
         let dist = root.join("dist");
         let css = dist.join("_assets/css/syntect.css");
@@ -1168,7 +1234,13 @@ mod tests {
         let rc = setoka_config::load(&root).unwrap();
         for force in [true, false] {
             let mut session = BuildSession::new(&rc, force).unwrap();
-            build_once(&rc, LiveReloadMode::None, &mut session, false).unwrap();
+            build_once(
+                &rc,
+                LiveReloadMode::None,
+                &mut session,
+                BuildFlags::default(),
+            )
+            .unwrap();
             assert_eq!(
                 std::fs::read_to_string(root.join("dist/_assets/css/syntect.css")).unwrap(),
                 "/* 独自の配色 */\n",
@@ -1179,7 +1251,14 @@ mod tests {
         let site =
             setoka_core::build_site_model(&rc.content_dir, &rc.config.input.ignore, &md_opts)
                 .unwrap();
-        let problems = build_problems(&rc, &site, &md_opts, false, LiveReloadMode::None).unwrap();
+        let problems = build_problems(
+            &rc,
+            &site,
+            &md_opts,
+            BuildFlags::default(),
+            LiveReloadMode::None,
+        )
+        .unwrap();
         assert_eq!(problems.links, 0, "出しているファイルをリンク切れにした");
     }
 
@@ -1204,7 +1283,14 @@ mod tests {
             let site =
                 setoka_core::build_site_model(&rc.content_dir, &rc.config.input.ignore, &md_opts)
                     .unwrap();
-            build_problems(&rc, &site, &md_opts, false, LiveReloadMode::None).unwrap()
+            build_problems(
+                &rc,
+                &site,
+                &md_opts,
+                BuildFlags::default(),
+                LiveReloadMode::None,
+            )
+            .unwrap()
         };
 
         let before = problems();
@@ -1302,7 +1388,14 @@ mod tests {
             let site =
                 setoka_core::build_site_model(&rc.content_dir, &rc.config.input.ignore, &md_opts)
                     .unwrap();
-            build_problems(&rc, &site, &md_opts, false, LiveReloadMode::None).unwrap()
+            build_problems(
+                &rc,
+                &site,
+                &md_opts,
+                BuildFlags::default(),
+                LiveReloadMode::None,
+            )
+            .unwrap()
         };
 
         write("setoka.toml", "");
@@ -1333,7 +1426,13 @@ mod tests {
         let build = |force: bool| {
             let rc = setoka_config::load(&root).unwrap();
             let mut session = BuildSession::new(&rc, force).unwrap();
-            build_once(&rc, LiveReloadMode::None, &mut session, false).unwrap();
+            build_once(
+                &rc,
+                LiveReloadMode::None,
+                &mut session,
+                BuildFlags::default(),
+            )
+            .unwrap();
         };
         let search = root.join("dist/_search");
 
@@ -1518,7 +1617,13 @@ title: 取り込み
         }
         let rc = setoka_config::load(&root).unwrap();
         let mut session = BuildSession::new(&rc, true).unwrap();
-        build_once(&rc, LiveReloadMode::None, &mut session, false).unwrap();
+        build_once(
+            &rc,
+            LiveReloadMode::None,
+            &mut session,
+            BuildFlags::default(),
+        )
+        .unwrap();
         let mut entries: Vec<setoka_core::cache::PageCacheEntry> =
             fs::read_dir(root.join(".setoka/cache/pages"))
                 .unwrap()
