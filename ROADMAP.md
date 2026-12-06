@@ -33,7 +33,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - 依存の新しい版が範囲の外に 8 件ある（下の「現状の確認」）。dependabot は minor / patch だけを組にまとめる設定なので、
     12 月の初めの月次の実行で comrak・minijinja・saphyr・notify の PR が 1 本ずつ来る見込み。vaporetto と wasm-bindgen は
     dependabot の ignore に入れてあり、手で上げないと古いまま残る
-  - mermaid 11 系の最新（11.17.2）に入っている DOMPurify・js-yaml・KaTeX の勧告 8 件を、影響しない理由を書いて
+  - mermaid 11 系の最新（11.17.2）に入っている DOMPurify・js-yaml・KaTeX の勧告 10 件を、影響しない理由を書いて
     `scripts/vendor-advisories.sh` で除外している。12 系に上げると除外を外せる見込み
   - 10-12 レビューの R6・R7・R10 の残り、10-07 見直しの E4、10-04 見直しの「同じ処理が 2 か所にある」を、v0.22 で
     v0.23 の予定にした。R6（本文の組み立て）は comrak の更新で直す所と同じなので、先に整理しておくと comrak の
@@ -379,7 +379,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
 - 現状: 下の「今後の候補」の「mermaid 12 系への更新」（11-17 に確かめたこと: 既定のレイアウトが ELK・gzip 後で約 500 kB
   増える・Safari 17.4 以降・tiny 版の制限・同梱の elkjs のライセンス）。KaTeX は数式のクライアント描画に使う
 - やること: `scripts/vendor-mermaid.sh` / `scripts/vendor-katex.sh` で差し替え、第三者のライセンスの通知を作り直す
-  （通常版なら elkjs の「EPL-2.0 OR GPL-3.0-or-later」が入る）。`scripts/vendor-advisories.sh` の除外 8 件を外して照合
+  （通常版なら elkjs の「EPL-2.0 OR GPL-3.0-or-later」が入る）。`scripts/vendor-advisories.sh` の除外 10 件を外して照合
   し直す。`mermaid-init.js` の初期化（`layout`・`look`）と配色の追従を確かめる。ブラウザのテストの Mermaid（雛形の
   「記法の例」の 9 つ）と KaTeX（3 つ）を通す
 - 判断点: 12 の通常版 / tiny 版 / 11 のまま / 見た目を tankan の SSR の図とそろえるか（`layout: dagre`・`look: classic`
@@ -466,12 +466,13 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
 - **mermaid 12 系への更新**（v0.23 Phase 115） — v0.18.1 で 11 系に留めた（12.x は tankan の互換対象の版と
   あわせて決める）。Phase 82 の照合で、11 系の最新の 11.17.2 が束ねる DOMPurify・js-yaml・
   KaTeX に勧告が 5 件見つかり、影響しない理由を書いて `scripts/vendor-advisories.sh` で
-  除外している（10-10）。11-06 に DOMPurify の 3 件（修正は 3.4.17）を同じく除外に足した（計 8 件）。
+  除外している（10-10）。11-06 に DOMPurify の 3 件（修正は 3.4.17）、12-06 に DOMPurify の 2 件（修正は 3.4.18・3.5.0。
+  SAFE_FOR_TEMPLATES の不具合で、mermaid は渡していない）を同じく除外に足した（計 10 件）。
   12 系へ上げるときに除外を外して照合し直す
   - 11-17 に確かめたこと: 12.0.0（2026-09-10）は非互換の版で、レイアウトの既定が ELK になり
     （`mermaid.min.js` が gzip 後で約 500 kB 増える）、既定の見た目が変わる（`layout: dagre`・`look: classic` で
     前の見た目を保てる）。必要なブラウザは Safari 17.4 以降。最新の 12.3.0 の依存は DOMPurify ^3.4.17・
-    KaTeX ^0.18.0 で、js-yaml は外れた（除外 8 件は外せる見込み）。同梱の elkjs 0.12.1 は「EPL-2.0 OR
+    KaTeX ^0.18.0 で、js-yaml は外れた（11-17 の時点の除外 8 件は外せる見込み。12-06 に足した 2 件は 3.4.18 以降で直るので、12 に入っている DOMPurify の版を確かめる）。同梱の elkjs 0.12.1 は「EPL-2.0 OR
     GPL-3.0-or-later」。ELK を含まない tiny 版（`@mermaid-js/tiny`）は mindmap・architecture・KaTeX・
     遅延読み込みに対応しない。判断点は「12 の通常版 / tiny 版 / 11 のまま」と、見た目を tankan の SSR の図と
     そろえるか
