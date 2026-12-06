@@ -34,6 +34,11 @@ IGNORE=(
   "GHSA-cg2g-xh64-v4q7 dompurify@3.4.12"
   "GHSA-mrv2-3pqr-j5jr dompurify@3.4.12"
   "GHSA-c6gr-qvv4-5v3f dompurify@3.4.12"
+  # DOMPurify の SAFE_FOR_TEMPLATES で、入れ子の <form> や対応の無い終了タグからテンプレートの式が
+  # 組み直される不具合（12-06 に追加。修正は 3.4.18 と 3.5.0）。上と同じく、同梱の mermaid.min.js の中で
+  # SAFE_FOR_TEMPLATES が出てくるのは DOMPurify が設定を読む 1 か所だけで、mermaid も setoka も渡していない
+  "GHSA-hrxw-jjj6-2g2j dompurify@3.4.12"
+  "GHSA-qm7q-q8h9-jg8q dompurify@3.4.12"
   # js-yaml のマージキー・!!omap による DoS。mermaid の読み込み 4 か所はすべて JSON_SCHEMA で、
   # どちらの型も解釈しない。入力は原稿の図のソース（SECURITY.md で信頼する前提のもの）
   "GHSA-2883-xcg3-v3hh js-yaml@4.3.0"
