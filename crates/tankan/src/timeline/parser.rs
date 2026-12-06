@@ -9,6 +9,7 @@
 //! - `%%` コメント・`%%{init}%%` ディレクティブ・YAML frontmatter（title を拾う）
 //! - `accTitle:` / `accDescr:` は受理して無視する
 
+use crate::common::lines::{Line, lines};
 use crate::error::Error;
 use crate::kind::trim_line;
 use crate::timeline::model::{Period, Section, TimelineDiagram};
@@ -16,46 +17,18 @@ use crate::timeline::model::{Period, Section, TimelineDiagram};
 pub(crate) fn parse(source: &str) -> Result<TimelineDiagram, Error> {
     let mut diagram = TimelineDiagram::default();
 
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
     let mut seen_header = false;
-    let mut first_content = true;
 
-    for (idx, raw) in source.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
+    for item in lines(source) {
+        let (line_no, line) = match item {
+            Line::Frontmatter { text, .. } => {
+                if let Some(t) = text.strip_prefix("title:") {
+                    diagram.title = Some(t.trim().to_string());
+                }
+                continue;
             }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-            } else if let Some(t) = line.strip_prefix("title:") {
-                diagram.title = Some(t.trim().to_string());
-            }
-            continue;
-        }
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
+            Line::Body { no, text, .. } => (no, text),
+        };
 
         if !seen_header {
             if line != "timeline" {

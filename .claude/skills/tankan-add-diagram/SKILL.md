@@ -49,6 +49,11 @@ SSR 成功へ変わる」＝本文 HTML が変わるので、**setoka 側にも�
   パース・マージ・解決・属性生成・**fill 明度からの文字色自動選択**を 1 実装で集約している
   （`Style` / `StyleCollector` / `box_attr` / `line_attr` / `text_attr`）。
   各図種パーサは**薄いアダプタとして呼ぶだけ**にする。自前で色処理を書かない
+- `lines.rs` — 原文の行の読み方（空行・`%%{…}%%` のディレクティブ・`%%` のコメント・frontmatter の区切りを
+  飛ばし、frontmatter の行と本文の行を返す）。パーサは `for item in lines(source)` で読み、frontmatter の
+  `title:` などの読み方だけを図種ごとに書く（v0.23 Phase 110 までは 11 か所に同じ状態機械を写していた）
+- `svg.rs` の `write_root_open` — SVG のルート要素の開始タグ（属性はどの図種でも同じ。図種のクラス・大きさ・
+  読み上げの名前・文字の大きさを渡す）
 - `text.rs` — テキスト計測・折り返し（日本語幅を含む）
 - `date.rs` — 日付演算（Howard Hinnant civil calendar、依存なし）
 - `layered.rs` / `geom.rs` / `path.rs` / `svg.rs` — レイアウトと SVG 出力の下回り

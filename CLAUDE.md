@@ -287,6 +287,10 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 - パース・マージ・解決・属性生成・fill 明度からの文字色自動選択は `common/style.rs`
   （`Style` / `StyleCollector` / `box_attr` / `line_attr` / `text_attr`）に 1 実装で集約し、
   各図種パーサは薄いアダプタで呼ぶ
+- 原文の前置き行（`%%{…}%%`・frontmatter の区切り・`%%` のコメント）の飛ばし方は `common/lines.rs` の `lines`、
+  SVG のルート要素は `common/svg.rs` の `write_root_open` に 1 つずつある（v0.23 Phase 110。図種の判別の
+  `kind.rs` も `lines` を通る）。図種を足すときは写さずにこれを使う。frontmatter の `title:` の値の読み方は
+  図種ごとに違う（引用符を外すのは packet だけ）
 
 ## リリース手順（vX.Y.Z）
 

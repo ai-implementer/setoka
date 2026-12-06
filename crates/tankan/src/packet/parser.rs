@@ -15,6 +15,7 @@
 //! `title <テキスト>` 行も受理する。frontmatter / ラベルの引用符は 1 層だけ剥がす。
 //! tankan 独自の上限として総ビット数は 4096 まで（巨大入力でのメモリ暴走防止）。
 
+use crate::common::lines::{Line, lines};
 use crate::error::Error;
 use crate::kind::trim_line;
 use crate::packet::model::{Field, PacketDiagram};
@@ -25,78 +26,52 @@ const MAX_BITS: u32 = 4096;
 pub(crate) fn parse(source: &str) -> Result<PacketDiagram, Error> {
     let mut diagram = PacketDiagram::default();
 
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
     let mut seen_header = false;
-    let mut first_content = true;
     // frontmatter の config.packet 用の状態（インデントはスペース数で追う）
     let mut in_config = false;
     let mut packet_indent: Option<usize> = None;
     // config キーを最後に適用した行（キー単体は正しくても組み合わせが不正な場合の報告用）
     let mut config_key_line = 1;
 
-    for (idx, raw) in source.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
-            }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-                continue;
-            }
-            let indent = raw.len() - raw.trim_start_matches(' ').len();
-            // インデントが戻ったらブロックを抜ける
-            if packet_indent.is_some_and(|pi| indent <= pi) {
-                packet_indent = None;
-            }
-            if in_config && indent == 0 {
-                in_config = false;
-            }
-            if indent == 0 {
-                if let Some(t) = line.strip_prefix("title:") {
-                    diagram.title = Some(unquote(t.trim()).to_string());
-                } else if line == "config:" {
-                    in_config = true;
+    for item in lines(source) {
+        let (line_no, line) = match item {
+            Line::Body { no, text, .. } => (no, text),
+            Line::Frontmatter {
+                no: line_no,
+                raw,
+                text: line,
+            } => {
+                let indent = raw.len() - raw.trim_start_matches(' ').len();
+                // インデントが戻ったらブロックを抜ける
+                if packet_indent.is_some_and(|pi| indent <= pi) {
+                    packet_indent = None;
+                }
+                if in_config && indent == 0 {
+                    in_config = false;
+                }
+                if indent == 0 {
+                    if let Some(t) = line.strip_prefix("title:") {
+                        diagram.title = Some(unquote(t.trim()).to_string());
+                    } else if line == "config:" {
+                        in_config = true;
+                    }
+                    continue;
+                }
+                if in_config && packet_indent.is_none() {
+                    if line == "packet:" {
+                        packet_indent = Some(indent);
+                    }
+                    continue;
+                }
+                if packet_indent.is_some()
+                    && let Some((key, value)) = line.split_once(':')
+                {
+                    apply_config(&mut diagram, key.trim(), value.trim(), line_no)?;
+                    config_key_line = line_no;
                 }
                 continue;
             }
-            if in_config && packet_indent.is_none() {
-                if line == "packet:" {
-                    packet_indent = Some(indent);
-                }
-                continue;
-            }
-            if packet_indent.is_some()
-                && let Some((key, value)) = line.split_once(':')
-            {
-                apply_config(&mut diagram, key.trim(), value.trim(), line_no)?;
-                config_key_line = line_no;
-            }
-            continue;
-        }
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
+        };
 
         if !seen_header {
             if line != "packet" && line != "packet-beta" {

@@ -1,5 +1,7 @@
 //! 図種の判別（先頭キーワード dispatch）
 
+use crate::common::lines::{Line, lines};
+
 /// mermaid の図種。ヘッダキーワードから判別する
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -50,48 +52,12 @@ pub(crate) fn detect(source: &str) -> DiagramKind {
 }
 
 /// ヘッダ行（図種キーワードを含む最初の実行行）を返す。
-/// パーサ側と同じスキップ規則を共有する
+/// パーサ側と同じスキップ規則（`common::lines`）を通る
 pub(crate) fn header_line(source: &str) -> Option<&str> {
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
-    let mut first_content = true;
-
-    for raw in source.lines() {
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
-            }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-            }
-            continue;
-        }
-        // frontmatter は最初の内容行が "---" のときのみ
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
-        return Some(line);
-    }
-    None
+    lines(source).find_map(|line| match line {
+        Line::Body { text, .. } => Some(text),
+        Line::Frontmatter { .. } => None,
+    })
 }
 
 fn kind_of_header(line: &str) -> DiagramKind {

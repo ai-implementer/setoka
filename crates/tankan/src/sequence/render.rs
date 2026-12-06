@@ -9,7 +9,7 @@
 use std::fmt::Write;
 
 use crate::Options;
-use crate::common::svg::{SvgBuilder, fmt_num};
+use crate::common::svg::{SvgBuilder, fmt_num, write_root_open};
 use crate::common::text::escape_xml;
 use crate::sequence::layout::{Layout, TextAt};
 use crate::sequence::model::{HeadKind, LineKind};
@@ -20,28 +20,19 @@ pub(crate) fn to_svg(layout: &Layout, options: &Options) -> String {
     let (w, h) = (layout.width, layout.height);
 
     let mut out = String::new();
-    let _ = write!(
-        out,
-        concat!(
-            r#"<svg class="tankan tankan-sequence" xmlns="http://www.w3.org/2000/svg" "#,
-            r#"viewBox="0 0 {vw} {vh}" width="{w}" height="{h}" role="img" aria-label="{label}" "#,
-            r#"font-family="{font}" font-size="{fs}">"#,
-        ),
-        vw = fmt_num(w),
-        vh = fmt_num(h),
-        w = fmt_num(w * options.scale),
-        h = fmt_num(h * options.scale),
-        label = escape_xml(
-            &layout
-                .title
-                .as_ref()
-                .map(|t| t.lines.join(" "))
-                .unwrap_or_else(|| "Sequence diagram".to_string())
-        ),
-        font = escape_xml(&options.font_family),
-        fs = fmt_num(options.font_size),
+    write_root_open(
+        &mut out,
+        "tankan-sequence",
+        w,
+        h,
+        &layout
+            .title
+            .as_ref()
+            .map(|t| t.lines.join(" "))
+            .unwrap_or_else(|| "Sequence diagram".to_string()),
+        options.font_size,
+        options,
     );
-    out.push('\n');
 
     // テーマ（すべて CSS 値として埋め込む。var() 参照可）
     let _ = write!(

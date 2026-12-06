@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use crate::common::lines::{Line, lines};
 use crate::common::style::StyleCollector;
 use crate::common::text::{decode_entities, split_br_lines};
 use crate::error::Error;
@@ -24,47 +25,19 @@ pub(crate) fn parse(source: &str) -> Result<FlowchartDiagram, Error> {
     let mut p = StateParser::default();
     p.prescan_composites(source);
 
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
     let mut seen_header = false;
-    let mut first_content = true;
     let mut note_block: Option<(usize, Vec<String>)> = None; // (対象ノード, 行バッファ)
 
-    for (idx, raw) in source.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
+    for item in lines(source) {
+        let (line_no, line) = match item {
+            Line::Frontmatter { text, .. } => {
+                if let Some(t) = text.strip_prefix("title:") {
+                    p.diagram.title = Some(split_text(t));
+                }
+                continue;
             }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-            } else if let Some(t) = line.strip_prefix("title:") {
-                p.diagram.title = Some(split_text(t));
-            }
-            continue;
-        }
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
+            Line::Body { no, text, .. } => (no, text),
+        };
 
         // note ブロックモード
         if note_block.is_some() {

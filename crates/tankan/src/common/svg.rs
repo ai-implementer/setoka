@@ -5,7 +5,42 @@
 
 use std::fmt::Write;
 
+use crate::Options;
 use crate::common::text::escape_xml;
+
+/// 図の SVG のルート要素の開始タグを書く（属性はどの図種でも同じ。v0.23 Phase 110 で 9 図種の写しを
+/// まとめた）。末尾に改行を足す。
+///
+/// - `class`: 図種のクラス（`tankan-pie` など。`tankan` は常に前に付く）
+/// - `width` / `height`: 図の座標系の大きさ（`viewBox`）。表示の大きさは `options.scale` を掛ける
+/// - `label`: 読み上げの名前（`aria-label`。エスケープはここでする）
+/// - `font_size`: ルートに付ける文字の大きさ（図種によって `options.font_size` から変える）
+pub(crate) fn write_root_open(
+    out: &mut String,
+    class: &str,
+    width: f32,
+    height: f32,
+    label: &str,
+    font_size: f32,
+    options: &Options,
+) {
+    let _ = writeln!(
+        out,
+        concat!(
+            r#"<svg class="tankan {class}" xmlns="http://www.w3.org/2000/svg" "#,
+            r#"viewBox="0 0 {vw} {vh}" width="{w}" height="{h}" role="img" aria-label="{label}" "#,
+            r#"font-family="{font}" font-size="{fs}">"#,
+        ),
+        class = class,
+        vw = fmt_num(width),
+        vh = fmt_num(height),
+        w = fmt_num(width * options.scale),
+        h = fmt_num(height * options.scale),
+        label = escape_xml(label),
+        font = escape_xml(&options.font_family),
+        fs = fmt_num(font_size),
+    );
+}
 
 /// 数値を 0.5px 単位に丸めて "12.5" / "12" 形式で整形する（-0 は 0 に正規化）
 pub(crate) fn fmt_num(value: f32) -> String {

@@ -266,6 +266,19 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - 確認: テスト 1,232 件（前より 3 件増）。main（e948691）の setoka と今の setoka で、docs（312 ファイル）・雛形の
     サイト（91 ファイル）・試験用のプロジェクト（用語集・タブ・折りたたみ・断片・draft・用語の辞書・同義語）の dist と
     ログ（`--drafts` の有無の両方）、`check` / `lint` の JSON、`fmt --check`、`setoka search` の結果がバイト単位で同じ
+  - 1 本目は PR #127 でマージ済み（12-06。a212e4f）
+- やったこと（2 本目 = tankan の側）
+  - 前置き行の飛ばし方を `common/lines.rs` の `lines`（frontmatter の行と本文の行を返す）にまとめ、10 図種の
+    パーサと `kind.rs` の図種の判別（`header_line`）の 11 か所の写しを置き換えた。frontmatter の `title:` の値の
+    読み方は図種ごとに今のまま（`split_text`・`trim`・`trim_line`・packet だけ引用符を外す）。packet は frontmatter の
+    `config:` も今までどおり読む。`lines` のテストを 4 件足した
+  - SVG のルート要素の開始タグを `common/svg.rs` の `write_root_open` にまとめ、9 図種の写しを置き換えた
+  - tankan を 0.2.3 にした（公開 API と出力は変えない。publish はユーザ）
+  - `tankan-add-diagram` スキルと CLAUDE.md（tankan の設計原則）に、図種を足すときはこの 2 つを使うことを書いた
+  - 確認: テスト 1,236 件（前より 4 件増）・tankan の corpus のスナップショットは変わらない・
+    `cargo check -p tankan --target wasm32-unknown-unknown` と `cargo package -p tankan` が通る。main（a212e4f）の
+    setoka と今の setoka で、corpus の 100 個の図（SSR 92・未対応でクライアント描画にする 8）を `backend = "ssr"` で
+    ビルドした dist とログ、docs と雛形のサイトの dist がバイト単位で同じ
 
 ### 111 comrak 1.x ⬜
 
@@ -574,7 +587,7 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
     （テスト以外の `fs::write` / `remove_dir_all` は実装そのものと雛形の 4 か所だけ）
   - 対処案: `clippy.toml` の `disallowed-methods` で禁じ、4 か所だけ許す（前例は `main.rs` の
     `print_stdout`）
-- ⬜ **R10 小さい整理**（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114。12-06 に setoka の側（build_once・resolve.rs・BuildCache::meta・collect_sections・drafts と force）を片付けた。残りは tankan と `make_excerpt`）
+- ⬜ **R10 小さい整理**（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114。12-06 に setoka の側（build_once・resolve.rs・BuildCache::meta・collect_sections・drafts と force）と tankan（前置き行と SVG のルート要素）を片付けた。残りは `make_excerpt`（Phase 114））
   - `build_once` から、テストの無い同義語の合成と丸め（IndexParams の組み立て）を純関数で出す
   - cli の run 関数（check・lint・search・dev・llms）にテストが 0 件。`lint --fix` の収束ループを
     `fmt.rs` のように純関数に出してテストする
