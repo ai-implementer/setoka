@@ -3,30 +3,22 @@
 use std::fmt::Write;
 
 use crate::Options;
-use crate::common::svg::{SvgBuilder, fmt_num};
-use crate::common::text::escape_xml;
+use crate::common::svg::{SvgBuilder, write_root_open};
 use crate::gantt::layout::Layout;
 
 pub(crate) fn to_svg(layout: &Layout, options: &Options) -> String {
     let t = &options.theme;
 
     let mut out = String::new();
-    let _ = write!(
-        out,
-        concat!(
-            r#"<svg class="tankan tankan-gantt" xmlns="http://www.w3.org/2000/svg" "#,
-            r#"viewBox="0 0 {vw} {vh}" width="{w}" height="{h}" role="img" aria-label="{label}" "#,
-            r#"font-family="{font}" font-size="{fs}">"#,
-        ),
-        vw = fmt_num(layout.width),
-        vh = fmt_num(layout.height),
-        w = fmt_num(layout.width * options.scale),
-        h = fmt_num(layout.height * options.scale),
-        label = escape_xml(layout.title.as_deref().unwrap_or("Gantt chart")),
-        font = escape_xml(&options.font_family),
-        fs = fmt_num(options.font_size),
+    write_root_open(
+        &mut out,
+        "tankan-gantt",
+        layout.width,
+        layout.height,
+        layout.title.as_deref().unwrap_or("Gantt chart"),
+        options.font_size,
+        options,
     );
-    out.push('\n');
 
     let _ = write!(
         out,

@@ -16,56 +16,28 @@
 //! 相対比較しかしないので、単一種のインデントで書かれた文書では換算値の差は
 //! 挙動に影響しない
 
+use crate::common::lines::{Line, lines};
 use crate::error::Error;
-use crate::kind::trim_line;
 use crate::mindmap::model::{MindmapDiagram, Node, NodeShape};
 
 pub(crate) fn parse(source: &str) -> Result<MindmapDiagram, Error> {
     let mut diagram = MindmapDiagram::default();
 
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
     let mut seen_header = false;
-    let mut first_content = true;
     // (インデント量, ノード添字) のスタック。top が「直前に確定したノード」
     let mut stack: Vec<(usize, usize)> = Vec::new();
 
-    for (idx, raw) in source.lines().enumerate() {
-        let line_no = idx + 1;
+    for item in lines(source) {
+        let (line_no, raw, line) = match item {
+            Line::Frontmatter { text, .. } => {
+                if let Some(t) = text.strip_prefix("title:") {
+                    diagram.title = Some(t.trim().to_string());
+                }
+                continue;
+            }
+            Line::Body { no, raw, text } => (no, raw, text),
+        };
         let indent = indent_of(raw);
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
-            }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-            } else if let Some(t) = line.strip_prefix("title:") {
-                diagram.title = Some(t.trim().to_string());
-            }
-            continue;
-        }
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
 
         if !seen_header {
             if line != "mindmap" {

@@ -6,8 +6,8 @@ use std::fmt::Write;
 use crate::Options;
 use crate::common::path::rounded_polyline;
 use crate::common::style::{box_attr, line_attr, text_attr};
-use crate::common::svg::{SvgBuilder, fmt_num};
-use crate::common::text::{escape_xml, max_width};
+use crate::common::svg::{SvgBuilder, write_root_open};
+use crate::common::text::max_width;
 use crate::er::layout::Layout;
 use crate::er::model::Cardinality;
 
@@ -16,28 +16,19 @@ pub(crate) fn to_svg(layout: &Layout, options: &Options) -> String {
     let t = &options.theme;
 
     let mut out = String::new();
-    let _ = write!(
-        out,
-        concat!(
-            r#"<svg class="tankan tankan-er" xmlns="http://www.w3.org/2000/svg" "#,
-            r#"viewBox="0 0 {vw} {vh}" width="{w}" height="{h}" role="img" aria-label="{label}" "#,
-            r#"font-family="{font}" font-size="{fs}">"#,
-        ),
-        vw = fmt_num(layout.width),
-        vh = fmt_num(layout.height),
-        w = fmt_num(layout.width * options.scale),
-        h = fmt_num(layout.height * options.scale),
-        label = escape_xml(
-            &layout
-                .title
-                .as_ref()
-                .map(|t| t.join(" "))
-                .unwrap_or_else(|| "ER diagram".to_string())
-        ),
-        font = escape_xml(&options.font_family),
-        fs = fmt_num(options.font_size),
+    write_root_open(
+        &mut out,
+        "tankan-er",
+        layout.width,
+        layout.height,
+        &layout
+            .title
+            .as_ref()
+            .map(|t| t.join(" "))
+            .unwrap_or_else(|| "ER diagram".to_string()),
+        options.font_size,
+        options,
     );
-    out.push('\n');
 
     let _ = write!(
         out,

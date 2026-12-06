@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::common::date::{is_supported_axis_format, parse_ymd, weekday};
+use crate::common::lines::{Line, lines};
 use crate::error::Error;
 use crate::gantt::model::{GanttDiagram, Section, Task, TaskTags, TickInterval};
 use crate::kind::{keyword_of, trim_line};
@@ -25,46 +26,18 @@ pub(crate) fn parse(source: &str) -> Result<GanttDiagram, Error> {
     let mut weekend_days: [u32; 2] = [6, 0]; // 既定: 土日
     let mut excludes_weekends = false;
 
-    let mut in_directive = false;
-    let mut in_frontmatter = false;
     let mut seen_header = false;
-    let mut first_content = true;
 
-    for (idx, raw) in source.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = trim_line(raw);
-        if line.is_empty() {
-            continue;
-        }
-        if in_directive {
-            if line.ends_with("}%%") {
-                in_directive = false;
+    for item in lines(source) {
+        let (line_no, line) = match item {
+            Line::Frontmatter { text, .. } => {
+                if let Some(t) = text.strip_prefix("title:") {
+                    diagram.title = Some(trim_line(t).to_string());
+                }
+                continue;
             }
-            continue;
-        }
-        if in_frontmatter {
-            if line == "---" {
-                in_frontmatter = false;
-            } else if let Some(t) = line.strip_prefix("title:") {
-                diagram.title = Some(trim_line(t).to_string());
-            }
-            continue;
-        }
-        if first_content && line == "---" {
-            in_frontmatter = true;
-            first_content = false;
-            continue;
-        }
-        first_content = false;
-        if line.starts_with("%%{") {
-            if !line.ends_with("}%%") {
-                in_directive = true;
-            }
-            continue;
-        }
-        if line.starts_with("%%") {
-            continue;
-        }
+            Line::Body { no, text, .. } => (no, text),
+        };
 
         if !seen_header {
             if line == "gantt" {

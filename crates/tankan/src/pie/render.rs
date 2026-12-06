@@ -8,8 +8,8 @@ use std::f32::consts::PI;
 use std::fmt::Write;
 
 use crate::Options;
-use crate::common::svg::{SvgBuilder, fmt_num};
-use crate::common::text::{escape_xml, text_width};
+use crate::common::svg::{SvgBuilder, fmt_num, write_root_open};
+use crate::common::text::text_width;
 use crate::pie::model::PieChart;
 
 /// 既定パレット（カテゴリカル 8 色。9 個目以降は循環）
@@ -56,22 +56,15 @@ pub(crate) fn to_svg(chart: &PieChart, options: &Options) -> String {
     let cy = PAD + title_h + content_h / 2.0;
 
     let mut out = String::new();
-    let _ = write!(
-        out,
-        concat!(
-            r#"<svg class="tankan tankan-pie" xmlns="http://www.w3.org/2000/svg" "#,
-            r#"viewBox="0 0 {vw} {vh}" width="{w}" height="{h}" role="img" aria-label="{label}" "#,
-            r#"font-family="{font}" font-size="{fs}">"#,
-        ),
-        vw = fmt_num(width),
-        vh = fmt_num(height),
-        w = fmt_num(width * options.scale),
-        h = fmt_num(height * options.scale),
-        label = escape_xml(chart.title.as_deref().unwrap_or("Pie chart")),
-        font = escape_xml(&options.font_family),
-        fs = fmt_num(fs),
+    write_root_open(
+        &mut out,
+        "tankan-pie",
+        width,
+        height,
+        chart.title.as_deref().unwrap_or("Pie chart"),
+        fs,
+        options,
     );
-    out.push('\n');
 
     // パレットはクラス単位で CSS 変数化（SVG 属性に直接色を書かない）
     let _ = write!(
