@@ -372,12 +372,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
             // `"` を &quot; にエスケープするため、引用符込みのこの判定は誤検出しない
             let math_needed = cfg.markdown.math.enabled && body.contains("data-math-style=\"");
             // git 連携メタ（rel を / 区切りへ正規化してキーにする）
-            let rel_key = page
-                .rel
-                .iter()
-                .map(|c| c.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
+            let rel_key = setoka_core::urlpath::rel_to_slash(&page.rel);
             let last_updated = params
                 .git_dates
                 .and_then(|dates| dates.get(&rel_key))
@@ -526,12 +521,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
              <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
         );
         for page in params.site.pages.iter().filter(|p| p.in_sitemap()) {
-            let rel_key = page
-                .rel
-                .iter()
-                .map(|c| c.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
+            let rel_key = setoka_core::urlpath::rel_to_slash(&page.rel);
             xml.push_str("  <url><loc>");
             xml.push_str(&crate::highlight::escape_html(
                 &resolver.page_url(&page.route),

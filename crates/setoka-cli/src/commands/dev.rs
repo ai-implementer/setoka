@@ -13,8 +13,7 @@ pub fn run(
     cx: &crate::cx::Cx,
     port: Option<u16>,
     host: Option<setoka_config::BindAddr>,
-    force: bool,
-    drafts: bool,
+    flags: build::BuildFlags,
 ) -> anyhow::Result<()> {
     let overrides = build::Overrides {
         base_url: None,
@@ -28,8 +27,8 @@ pub fn run(
     } else {
         LiveReloadMode::None
     };
-    let mut session = build::BuildSession::new(&rc, force)?;
-    build::build_once(&rc, mode, &mut session, drafts)?;
+    let mut session = build::BuildSession::new(&rc, flags.force)?;
+    build::build_once(&rc, mode, &mut session, flags)?;
 
     let notifier = rc.config.dev.live_reload.then(ReloadNotifier::new);
 
@@ -41,7 +40,7 @@ pub fn run(
     let ignore = build::watch_ignore(&rc)?;
     let notifier_for_watch = notifier.clone();
     // session と設定はクロージャへ move してセッション全体で再利用する
-    let mut watcher = build::WatchBuild::new(rc.clone(), overrides, mode, drafts, session);
+    let mut watcher = build::WatchBuild::new(rc.clone(), overrides, mode, flags, session);
     let root = rc.root.clone();
     let mut watch_handle = jabara::watch(&paths, ignore, build::DEBOUNCE, move |changed| {
         tracing::info!(changed = %build::format_changed(&root, changed), "変更を検知 → 再ビルド");

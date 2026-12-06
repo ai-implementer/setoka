@@ -340,10 +340,7 @@ fn escape_property(s: &str) -> String {
 /// json / github へ出すパスは常に `/` 区切りにする（Windows 対策）。
 /// human は従来どおりプラットフォーム表記のまま
 fn slash(path: &Path) -> String {
-    path.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+    setoka_core::urlpath::rel_to_slash(path)
 }
 
 /// JSON 出力の 1 診断。CI が消費する公開契約なので、内部の

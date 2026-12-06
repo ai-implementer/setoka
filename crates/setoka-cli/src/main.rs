@@ -154,14 +154,20 @@ fn run(cli: cli::Cli) -> anyhow::Result<ExitCode> {
             drafts,
             port,
             host,
-        } => commands::build::run(&cx, watch, base_url, force, drafts, port, host).map(ok),
+        } => {
+            let flags = commands::build::BuildFlags { force, drafts };
+            commands::build::run(&cx, watch, base_url, flags, port, host).map(ok)
+        }
         cli::Command::Preview { port, host } => commands::preview::run(&cx, port, host).map(ok),
         cli::Command::Dev {
             port,
             host,
             force,
             drafts,
-        } => commands::dev::run(&cx, port, host, force, drafts).map(ok),
+        } => {
+            let flags = commands::build::BuildFlags { force, drafts };
+            commands::dev::run(&cx, port, host, flags).map(ok)
+        }
         cli::Command::Search {
             query,
             limit,

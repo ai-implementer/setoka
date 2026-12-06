@@ -103,23 +103,32 @@ pub fn load_with(
             value: config.input.dir.clone(),
         });
     }
-    for (label, guard) in [
-        ("input.dir", root.join(&config.input.dir)),
-        ("public/", root.join(PUBLIC_DIR_NAME)),
-        ("theme/", root.join(THEME_DIR_NAME)),
-        (".setoka", root.join(SETOKA_DIR_NAME)),
+    // 守る対象と、重なったときの文言を 1 行ずつ対にする（10-12 レビューの R10。以前は配列と
+    // 文言の match が別で、対象を足して match を忘れると `.setoka` の文言になった）
+    for (guard, reason) in [
+        (
+            root.join(&config.input.dir),
+            "原稿ディレクトリ（input.dir）と重なっています",
+        ),
+        (
+            root.join(PUBLIC_DIR_NAME),
+            "public/（静的物の原本）と重なっています",
+        ),
+        (
+            root.join(THEME_DIR_NAME),
+            "theme/（テーマの原本）と重なっています",
+        ),
+        (
+            root.join(SETOKA_DIR_NAME),
+            "ツール管理ディレクトリ（.setoka）と重なっています",
+        ),
     ] {
         let guard = lexically_normalize(&guard);
         if guard.starts_with(&output_dir) || output_dir.starts_with(&guard) {
             return Err(ConfigError::UnsafeOutputDir {
                 key: "output.dir",
                 value: config.output.dir.clone(),
-                reason: match label {
-                    "input.dir" => "原稿ディレクトリ（input.dir）と重なっています",
-                    "public/" => "public/（静的物の原本）と重なっています",
-                    "theme/" => "theme/（テーマの原本）と重なっています",
-                    _ => "ツール管理ディレクトリ（.setoka）と重なっています",
-                },
+                reason,
                 root: root.to_path_buf(),
             });
         }

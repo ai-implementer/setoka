@@ -716,116 +716,135 @@ pub(crate) fn extract_plain_sections(
     let options = comrak_options(opts);
     let root = parse_document(&arena, source, &options);
 
-    let mut anchorizer = Anchorizer::new();
-    let mut sections = vec![PlainSection {
-        anchor: None,
-        heading: None,
-        body: String::new(),
-    }];
-    collect_sections(
-        root,
-        &mut anchorizer,
-        &mut sections,
+    let mut collector = SectionCollector {
+        anchorizer: Anchorizer::new(),
+        done: Vec::new(),
+        current: PlainSection {
+            anchor: None,
+            heading: None,
+            body: String::new(),
+        },
         opts,
         index_code,
         project_root,
-    );
+    };
+    collector.visit(root);
+    let mut sections = collector.finish();
     for section in &mut sections {
         section.body = section.body.trim().to_string();
     }
     Ok(sections)
 }
 
-fn collect_sections<'a>(
-    node: &'a AstNode<'a>,
-    anchorizer: &mut Anchorizer,
-    sections: &mut Vec<PlainSection>,
-    opts: &MarkdownOptions,
+/// [`extract_plain_sections`] の走査の状態。今のセクション（`current`）は常にあるので、
+/// 本文は `current.body` へ足す（10-12 レビューの R10。v0.23 Phase 110 までは
+/// `Vec<PlainSection>` の `last_mut().unwrap()` で今のセクションを取っていた）
+struct SectionCollector<'o> {
+    anchorizer: Anchorizer,
+    /// 閉じたセクション（文書順）
+    done: Vec<PlainSection>,
+    /// 今のセクション（先頭はリード文）
+    current: PlainSection,
+    opts: &'o MarkdownOptions,
     index_code: bool,
-    project_root: Option<&Path>,
-) {
-    {
-        let data = node.data.borrow();
-        match &data.value {
-            NodeValue::FrontMatter(_) | NodeValue::HtmlBlock(_) | NodeValue::HtmlInline(_) => {
-                return;
-            }
-            NodeValue::CodeBlock(cb) => {
-                let (lang, meta) = parse_fence_info(&cb.info);
-                // Markdown 断片（```include）は散文なので indexCode と無関係に
-                // 常に索引する。記法を落としたプレーンテキストを現セクションへ
-                // 足す（見出し境界は作らない = 断片に見出しは来ない契約）。
-                // 読めない場合は黙って諦める（既存の include と同じ方針）
-                if lang == Some(fragment::FRAGMENT_LANG) {
-                    if let (Some(spec), Some(root)) = (&meta.include, project_root)
-                        && let Ok(text) = crate::include::resolve_include(root, spec)
-                    {
-                        sections
-                            .last_mut()
-                            .unwrap()
-                            .body
-                            .push_str(&fragment::collect_plain_text(&text, opts));
-                    }
+    project_root: Option<&'o Path>,
+}
+
+impl SectionCollector<'_> {
+    /// 今のセクションを閉じて、見出しから新しいセクションを始める
+    fn start_section(&mut self, anchor: String, heading: String) {
+        let next = PlainSection {
+            anchor: Some(anchor),
+            heading: Some(heading),
+            body: String::new(),
+        };
+        self.done.push(std::mem::replace(&mut self.current, next));
+    }
+
+    /// 閉じたセクションと今のセクションを文書順に返す
+    fn finish(mut self) -> Vec<PlainSection> {
+        self.done.push(self.current);
+        self.done
+    }
+
+    fn visit<'a>(&mut self, node: &'a AstNode<'a>) {
+        {
+            let data = node.data.borrow();
+            match &data.value {
+                NodeValue::FrontMatter(_) | NodeValue::HtmlBlock(_) | NodeValue::HtmlInline(_) => {
                     return;
                 }
-                // 既定は除外。`index_code` の opt-in 時のみ、フェンスコードブロックに限り
-                // 本文を含める（インデントコードは公開ドキュメントの「フェンス」に合わせ除外）。
-                // 特別レンダリングされる言語（図・仕様・数式ソース）は検索ノイズなので除外
-                // — ただし機能が無効でプレーンコード表示になる場合は見えるまま索引する
-                let lang = lang.unwrap_or("");
-                if !index_code || !cb.fenced || crate::is_special_render_lang(lang, opts) {
-                    return;
-                }
-                // コンテンツインクルードは literal が空なので、参照先を読んで索引する
-                // （表示されている内容を検索できる、を保つ。読めない場合は黙って諦め、
-                // エラーの可視化は描画のエラーボックスと `setoka check` の責務）
-                match (&meta.include, project_root) {
-                    (Some(spec), Some(root)) => {
-                        if let Ok(text) = crate::include::resolve_include(root, spec) {
-                            sections.last_mut().unwrap().body.push_str(&text);
+                NodeValue::CodeBlock(cb) => {
+                    let (lang, meta) = parse_fence_info(&cb.info);
+                    // Markdown 断片（```include）は散文なので indexCode と無関係に
+                    // 常に索引する。記法を落としたプレーンテキストを現セクションへ
+                    // 足す（見出し境界は作らない = 断片に見出しは来ない契約）。
+                    // 読めない場合は黙って諦める（既存の include と同じ方針）
+                    if lang == Some(fragment::FRAGMENT_LANG) {
+                        if let (Some(spec), Some(root)) = (&meta.include, self.project_root)
+                            && let Ok(text) = crate::include::resolve_include(root, spec)
+                        {
+                            self.current
+                                .body
+                                .push_str(&fragment::collect_plain_text(&text, self.opts));
                         }
+                        return;
                     }
-                    _ => sections.last_mut().unwrap().body.push_str(&cb.literal),
+                    // 既定は除外。`index_code` の opt-in 時のみ、フェンスコードブロックに限り
+                    // 本文を含める（インデントコードは公開ドキュメントの「フェンス」に合わせ除外）。
+                    // 特別レンダリングされる言語（図・仕様・数式ソース）は検索ノイズなので除外
+                    // — ただし機能が無効でプレーンコード表示になる場合は見えるまま索引する
+                    let lang = lang.unwrap_or("");
+                    if !self.index_code
+                        || !cb.fenced
+                        || crate::is_special_render_lang(lang, self.opts)
+                    {
+                        return;
+                    }
+                    // コンテンツインクルードは literal が空なので、参照先を読んで索引する
+                    // （表示されている内容を検索できる、を保つ。読めない場合は黙って諦め、
+                    // エラーの可視化は描画のエラーボックスと `setoka check` の責務）
+                    match (&meta.include, self.project_root) {
+                        (Some(spec), Some(root)) => {
+                            if let Ok(text) = crate::include::resolve_include(root, spec) {
+                                self.current.body.push_str(&text);
+                            }
+                        }
+                        _ => self.current.body.push_str(&cb.literal),
+                    }
+                    // return せず末尾のブロック改行へ流し、トークンの文脈を切る
                 }
-                // return せず末尾のブロック改行へ流し、トークンの文脈を切る
-            }
-            NodeValue::Heading(heading) => {
-                let text = collect_text(node);
-                let id = anchorizer.anchorize(&text);
-                if heading.level == 2 || heading.level == 3 {
-                    // 境界: 新しいセクションを開始（自見出しは body に含めず、
-                    // builder が heading フィールドへ重み付きで別計上する）
-                    sections.push(PlainSection {
-                        anchor: Some(id),
-                        heading: Some(text),
-                        body: String::new(),
-                    });
-                } else {
-                    // h1・h4〜h6 は境界にしない（テキストは検索対象として本文に残す）
-                    let body = &mut sections.last_mut().expect("先頭セクションが常にある").body;
-                    body.push_str(&text);
-                    body.push('\n');
+                NodeValue::Heading(heading) => {
+                    let text = collect_text(node);
+                    let id = self.anchorizer.anchorize(&text);
+                    if heading.level == 2 || heading.level == 3 {
+                        // 境界: 新しいセクションを開始（自見出しは body に含めず、
+                        // builder が heading フィールドへ重み付きで別計上する）
+                        self.start_section(id, text);
+                    } else {
+                        // h1・h4〜h6 は境界にしない（テキストは検索対象として本文に残す）
+                        self.current.body.push_str(&text);
+                        self.current.body.push('\n');
+                    }
+                    return; // 見出し配下は collect_text で回収済み
                 }
-                return; // 見出し配下は collect_text で回収済み
+                NodeValue::Text(literal) => self.current.body.push_str(literal),
+                NodeValue::Code(code) => self.current.body.push_str(&code.literal),
+                NodeValue::LineBreak | NodeValue::SoftBreak => self.current.body.push(' '),
+                _ => {}
             }
-            NodeValue::Text(literal) => sections.last_mut().unwrap().body.push_str(literal),
-            NodeValue::Code(code) => sections.last_mut().unwrap().body.push_str(&code.literal),
-            NodeValue::LineBreak | NodeValue::SoftBreak => {
-                sections.last_mut().unwrap().body.push(' ')
-            }
-            _ => {}
         }
-    }
 
-    for child in node.children() {
-        collect_sections(child, anchorizer, sections, opts, index_code, project_root);
-    }
+        for child in node.children() {
+            self.visit(child);
+        }
 
-    // 段落・リスト項目等の区切りで改行を入れる（トークナイズの文脈を切る）
-    if node.data.borrow().value.block() {
-        let body = &mut sections.last_mut().unwrap().body;
-        if !body.is_empty() && !body.ends_with('\n') {
-            body.push('\n');
+        // 段落・リスト項目等の区切りで改行を入れる（トークナイズの文脈を切る）
+        if node.data.borrow().value.block() {
+            let body = &mut self.current.body;
+            if !body.is_empty() && !body.ends_with('\n') {
+                body.push('\n');
+            }
         }
     }
 }

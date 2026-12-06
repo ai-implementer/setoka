@@ -457,6 +457,31 @@ fn output_dir_が原稿やキャッシュを飲み込む指定は拒否される
     }
 }
 
+/// 重なった保護対象ごとに、その対象を名指しする文言になる（v0.23 Phase 110 で対象と文言を
+/// 1 つの配列にした。以前は文言が別の match で、対象を足して match を忘れると `.setoka` の文言になった）
+#[test]
+fn output_dir_の重なりは重なった対象を文言で名指しする() {
+    for (bad, expected) in [
+        (
+            "content/sub",
+            "原稿ディレクトリ（input.dir）と重なっています",
+        ),
+        ("public", "public/（静的物の原本）と重なっています"),
+        ("theme", "theme/（テーマの原本）と重なっています"),
+        (
+            ".setoka/cache",
+            "ツール管理ディレクトリ（.setoka）と重なっています",
+        ),
+    ] {
+        let dir = project(&format!("[output]\ndir = \"{bad}\"\n"));
+        let err = load(dir.path()).expect_err(&format!("拒否されるべき: {bad:?}"));
+        assert!(
+            err.to_string().contains(expected),
+            "{bad:?} の文言に「{expected}」が含まれること: {err}"
+        );
+    }
+}
+
 #[test]
 fn output_dir_は先頭のカレント参照を吸収する() {
     let dir = project("[output]\ndir = \"./public_html\"\n");
