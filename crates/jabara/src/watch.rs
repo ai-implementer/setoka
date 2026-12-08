@@ -137,20 +137,35 @@ impl WatchIgnore {
 /// （重複除去・ソート済み）を受け取る。
 ///
 /// コールバックが panic したら監視を止め、[`WatchHandle::take_failure`] の合図へ
-/// メッセージを送る
+/// メッセージを送る。
+///
+/// 相対パスの `paths` と `ignore` の除外先は、カレントディレクトリから絶対パスにしてから使う
+/// （コールバックが受け取る変更パスも絶対パス）。notify 9 はイベントのパスを登録した形のまま
+/// 返すので、相対のルートを渡すと変更パスが相対になり、絶対パスの除外先（出力ディレクトリ）に
+/// 当たらず再ビルドが連鎖していた（notify 8 の inotify はルートを絶対パスにしていた。
+/// PR #131 のレビュー指摘）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
     debounce: Duration,
     on_change: impl FnMut(&[PathBuf]) + Send + 'static,
 ) -> Result<WatchHandle, ServerError> {
-    ignore.roots = paths.to_vec();
+    let paths = paths
+        .iter()
+        .map(std::path::absolute)
+        .collect::<Result<Vec<_>, _>>()?;
+    ignore.dirs = ignore
+        .dirs
+        .iter()
+        .map(std::path::absolute)
+        .collect::<Result<Vec<_>, _>>()?;
+    ignore.roots = paths.clone();
     for dir in &ignore.dirs {
         tracing::debug!("監視除外: {}", dir.display());
     }
     let (event_tx, event_rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(event_tx)?;
-    for path in paths {
+    for path in &paths {
         watcher.watch(path, RecursiveMode::Recursive)?;
         tracing::info!("監視中: {}", path.display());
     }
@@ -454,6 +469,53 @@ mod tests {
         let changed = called_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("書いても呼ばれない");
+        assert!(changed.iter().any(|p| p.ends_with("a.md")), "{changed:?}");
+    }
+
+    /// 相対パスで監視しても、変更パスは絶対パスで届き、相対で渡した除外先（出力ディレクトリ）の
+    /// 変更では呼ばれない（notify 9 はイベントのパスを登録した形のまま返す。PR #131 のレビュー指摘）。
+    /// カレントディレクトリからの相対パスを作るので、ドライブをまたぎうる Windows では行わない
+    #[cfg(unix)]
+    #[test]
+    fn 相対パスで監視しても除外先を除き変更パスは絶対パスで届く() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("proj");
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        let root = root.canonicalize().unwrap();
+        // カレントディレクトリ（テストでは crate のディレクトリ）から root への相対パス
+        let cwd = std::env::current_dir().unwrap();
+        let up = cwd.components().count() - 1;
+        let relative: PathBuf = std::iter::repeat_n(Path::new(".."), up)
+            .collect::<PathBuf>()
+            .join(root.strip_prefix("/").unwrap());
+        assert!(relative.is_relative());
+        std::thread::sleep(Duration::from_millis(200));
+
+        let (called_tx, called_rx) = mpsc::channel();
+        let _handle = watch(
+            std::slice::from_ref(&relative),
+            WatchIgnore::new(vec![relative.join("dist")]),
+            Duration::from_millis(50),
+            move |changed| {
+                let _ = called_tx.send(changed.to_vec());
+            },
+        )
+        .unwrap();
+
+        std::fs::write(root.join("dist").join("index.html"), "x").unwrap();
+        assert!(
+            called_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "除外先（dist）の変更で呼ばれた"
+        );
+
+        std::fs::write(root.join("a.md"), "# a\n").unwrap();
+        let changed = called_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("書いても呼ばれない");
+        assert!(
+            changed.iter().all(|p| p.is_absolute()),
+            "変更パスが絶対パスでない: {changed:?}"
+        );
         assert!(changed.iter().any(|p| p.ends_with("a.md")), "{changed:?}");
     }
 

@@ -89,7 +89,11 @@ use crate::urlpath::rel_to_slash;
 ///   のように panic してクライアント描画に切り替わっていた図が SSR で描けるようになり、本文 HTML が変わる
 /// - v34: 名前を setoka へ変えた（v0.21 Phase 94）。生成の規則は同じで、指紋が変わったのは試験用の
 ///   プロジェクトの原稿のコードブロックの文言が変わったため。キャッシュの置き場も `.setoka/` に変わる
-pub const CACHE_FORMAT_VERSION: u32 = 34;
+/// - v35: saphyr・saphyr-parser 0.3.4 → 0.4.1（v0.23 Phase 113）。今まで構文エラーだった YAML（`:` の後の
+///   タブなど）が読めるようになり、そうした API 仕様のブロックの本文 HTML がエラーボックスから描画に変わる。
+///   本文のキャッシュは原稿のハッシュで照合するので、版を上げないと古いエラーボックスが残る（PR #131 の
+///   レビュー指摘。試験用のプロジェクトの指紋は変わらない）
+pub const CACHE_FORMAT_VERSION: u32 = 35;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -102,7 +106,7 @@ pub const CACHE_FORMAT_VERSION: u32 = 34;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    34,
+    35,
     "642febf4b03be2f85f6bd69a8e9f3dc84d6252d5802ca57c6de910a75366e12f",
 );
 
