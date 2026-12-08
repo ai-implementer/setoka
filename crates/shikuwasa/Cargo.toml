@@ -5,7 +5,7 @@ name = "shikuwasa"
 # repository は monorepo を指す）。バージョンは workspace と独立で、変更時にだけ上げて publish する
 # （手順は `publish-crate` スキル）
 description = "Safe YAML loading with byte positions: alias expansion limit, duplicate-key detection and core-schema scalar resolution, built on saphyr"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
