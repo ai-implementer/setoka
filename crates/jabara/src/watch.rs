@@ -81,9 +81,13 @@ const MAX_BATCH_FACTOR: u32 = 10;
 pub struct WatchIgnore {
     dirs: Vec<PathBuf>,
     extra: Option<ExtraRule>,
-    /// 監視ルート（[`watch`] が設定する）。隠しディレクトリの判定はここからの
-    /// 相対パスで行う
+    /// 監視ルート（[`watch`] が設定する。登録した形 = 変更パスの形）。隠しディレクトリの
+    /// 判定はここからの相対パスで行う
     roots: Vec<PathBuf>,
+    /// `roots` を OS が解決したパス（同じ順。[`watch`] が設定する）
+    real_roots: Vec<PathBuf>,
+    /// `dirs` を OS が解決したパス（まだ無い部分は字句的に足す。[`watch`] が設定する）
+    real_dirs: Vec<PathBuf>,
 }
 
 /// 追加の除外述語（true なら除外）
@@ -115,9 +119,21 @@ impl WatchIgnore {
         if self.dirs.iter().any(|dir| path.starts_with(dir)) {
             return true;
         }
+        // 書いた形が違っても（`..` やシンボリックリンクを経由した監視ルート）、OS が解決した
+        // パスどうしで比べて除外する（[`watch`] が解決したルートと除外先を持たせたときだけ）。
+        // イベントのパスが登録した形でも解決した形でも当たるよう、両方で照合する
+        let real = self.real_path(path);
+        if self
+            .real_dirs
+            .iter()
+            .any(|dir| path.starts_with(dir) || real.as_ref().is_some_and(|r| r.starts_with(dir)))
+        {
+            return true;
+        }
         let rel = self
             .roots
             .iter()
+            .chain(&self.real_roots)
             .find_map(|root| path.strip_prefix(root).ok())
             .unwrap_or(path);
         if rel.components().any(|c| {
@@ -129,6 +145,15 @@ impl WatchIgnore {
         }
         self.extra.as_ref().is_some_and(|f| f(path))
     }
+
+    /// 監視ルートの下の変更パスを、OS が解決したルートの下のパスに読み替える。変更パスは
+    /// 登録したルートに名前をつないだ形で届く（notify 9）ので、ルートだけを解決すればよい
+    fn real_path(&self, path: &Path) -> Option<PathBuf> {
+        self.roots
+            .iter()
+            .zip(&self.real_roots)
+            .find_map(|(root, real)| path.strip_prefix(root).ok().map(|rel| real.join(rel)))
+    }
 }
 
 /// `paths` を再帰監視し、変更が落ち着いたら `on_change` を呼ぶ。
@@ -139,13 +164,13 @@ impl WatchIgnore {
 /// コールバックが panic したら監視を止め、[`WatchHandle::take_failure`] の合図へ
 /// メッセージを送る。
 ///
-/// `paths` と `ignore` の除外先は、同じ規則（[`normalize`]。カレントディレクトリから絶対パスにし、
-/// `.` と `..` を字句的に解く）で正規化してから使う（コールバックが受け取る変更パスも正規化した
-/// ルートの下の絶対パス）。notify 9 はイベントのパスを登録した形のまま返すので、相対のルートや
-/// `..` を含むルートを渡すと、変更パスが正規化した除外先（出力ディレクトリ）に前方一致せず、
-/// 再ビルドが連鎖していた（PR #131 のレビュー指摘 2 回。notify 8 の inotify も `current_dir` に
-/// つなぐだけで `..` は残していた）。シンボリックリンクは解かないので、除外先はルートと同じ
-/// 経路で書く
+/// 相対パスの `paths` はカレントディレクトリから絶対パスにして登録し（`..` は解かない = OS が
+/// 解決するディレクトリを監視する）、コールバックが受け取る変更パスもその形の絶対パスになる
+/// （notify 8 と同じ）。除外先（`ignore` の `dirs`）は、書いた形のままの照合に加えて、監視ルートと
+/// 除外先をそれぞれ OS が解決したパス（まだ無い除外先は、既にある親までを解決して残りをつなぐ）
+/// どうしでも照合する。notify 9 はイベントのパスを登録した形のまま返すので、相対のルートや `..`・
+/// シンボリックリンクを経由したルートでは、変更パスが除外先（出力ディレクトリ）に前方一致せず、
+/// 再ビルドが連鎖しうる（PR #131 のレビュー指摘 3 回）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
@@ -154,13 +179,20 @@ pub fn watch(
 ) -> Result<WatchHandle, ServerError> {
     let paths = paths
         .iter()
-        .map(|path| normalize(path))
+        .map(std::path::absolute)
         .collect::<Result<Vec<_>, _>>()?;
     ignore.dirs = ignore
         .dirs
         .iter()
-        .map(|dir| normalize(dir))
+        .map(std::path::absolute)
         .collect::<Result<Vec<_>, _>>()?;
+    // 監視ルートは既にある（無ければ下の `watcher.watch` が notify のエラーにする。ここでは
+    // 書いた形のまま持って、エラーを notify に任せる）
+    ignore.real_roots = paths
+        .iter()
+        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+        .collect();
+    ignore.real_dirs = ignore.dirs.iter().map(|dir| resolve(dir)).collect();
     ignore.roots = paths.clone();
     for dir in &ignore.dirs {
         tracing::debug!("監視除外: {}", dir.display());
@@ -183,23 +215,29 @@ pub fn watch(
     })
 }
 
-/// パスを、カレントディレクトリからの絶対パスにし、`.` と `..` を字句的に解く（ファイルシステムは
-/// 見ないので、存在しないパスも正規化できる。シンボリックリンクは解かない）。Unix の
-/// `std::path::absolute` は `..` を残すので、ここで解く（Windows は `absolute` が解く）
-fn normalize(path: &Path) -> std::io::Result<PathBuf> {
-    let absolute = std::path::absolute(path)?;
-    let mut out = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            // ルートより上へは出ない（`PathBuf::pop` はルートでは何もしない）
-            Component::ParentDir => {
-                out.pop();
+/// 絶対パスを OS が解決したパスにする。まだ無いパス（作られる前の出力ディレクトリ）は、既にある
+/// いちばん深い祖先までを解決（`canonicalize` = `..` とシンボリックリンクを OS の規則で解く）し、
+/// 残りの構成要素を字句的につなぐ（無い部分に `..` があれば 1 つ戻る）
+fn resolve(path: &Path) -> PathBuf {
+    let components: Vec<Component> = path.components().collect();
+    for depth in (1..=components.len()).rev() {
+        let prefix: PathBuf = components[..depth].iter().collect();
+        let Ok(mut out) = prefix.canonicalize() else {
+            continue;
+        };
+        for component in &components[depth..] {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other.as_os_str()),
             }
-            other => out.push(other.as_os_str()),
         }
+        return out;
     }
-    Ok(out)
+    // ルートさえ解決できない（ありえないが）ときは書いた形のまま
+    path.to_path_buf()
 }
 
 /// 監視スレッドの本体。最初のイベントを待ち、静かになるまで（`debounce` の間
@@ -540,25 +578,32 @@ mod tests {
         assert!(changed.iter().any(|p| p.ends_with("a.md")), "{changed:?}");
     }
 
+    /// Windows では `canonicalize` が `\\?\` の付いたパスを返し、その中の `.` と `..` の扱いが
+    /// Unix と違うので、Unix だけで確かめる（Windows の照合は setoka-cli の監視の結合テストが通る）
+    #[cfg(unix)]
     #[test]
-    fn 正規化は絶対パスにして_dot_と_dotdot_を字句的に解く() {
-        let cwd = std::env::current_dir().unwrap();
+    fn 解決は既にある祖先まで_os_に任せ_無い部分を字句的につなぐ() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(real.join("site")).unwrap();
+        // 既にあるパスは canonicalize と同じ
+        assert_eq!(resolve(&real.join("site").join(".")), real.join("site"));
+        // まだ無い部分（dist）は字句的につなぎ、無い部分の `..` は 1 つ戻る
         assert_eq!(
-            normalize(Path::new("a/../b/./c")).unwrap(),
-            cwd.join("b").join("c")
+            resolve(&real.join("site").join("dist")),
+            real.join("site").join("dist")
         );
-        let root = cwd.ancestors().last().unwrap().to_path_buf();
-        // ルートより上へは出ない
-        let deep: PathBuf =
-            std::iter::repeat_n(Path::new(".."), cwd.components().count() + 3).collect();
-        assert_eq!(normalize(&cwd.join(deep)).unwrap(), root);
-        let already = normalize(&cwd).unwrap();
-        assert_eq!(normalize(&already).unwrap(), already);
+        assert_eq!(
+            resolve(&real.join("site").join("dist").join("..").join("out")),
+            real.join("site").join("out")
+        );
     }
 
-    /// 監視ルートに `..` が入っていても、正規化した除外先（出力ディレクトリ）の変更では呼ばれず、
-    /// 変更パスは正規化したルートの下で届く（PR #131 の 2 回目のレビュー指摘。Unix の
-    /// `std::path::absolute` は `..` を残し、notify 9 はイベントのパスを登録した形のまま返す）
+    /// 監視ルートに `..` が入っていても、解決した形で書いた除外先（出力ディレクトリ）の変更では
+    /// 呼ばれない（PR #131 の 2 回目のレビュー指摘。Unix の `std::path::absolute` は `..` を残し、
+    /// notify 9 はイベントのパスを登録した形のまま返す）。Windows の `std::path::absolute` は `..` を
+    /// 解き、`\\?\` の付いたパスでは OS が `..` を解かないので、Unix だけで確かめる
+    #[cfg(unix)]
     #[test]
     fn dotdot_を含むルートで監視しても正規化した除外先を除く() {
         let tmp = tempfile::tempdir().unwrap();
@@ -592,9 +637,54 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("書いても呼ばれない");
         assert!(
-            changed.iter().all(|p| p.starts_with(&root)),
-            "変更パスが正規化したルートの下でない: {changed:?}"
+            changed.iter().all(|p| p.is_absolute()),
+            "変更パスが絶対パスでない: {changed:?}"
         );
+        assert!(changed.iter().any(|p| p.ends_with("a.md")), "{changed:?}");
+    }
+
+    /// `..` の直前がシンボリックリンクのルートでは、OS が解決するディレクトリ（リンク先の隣）を
+    /// 監視し、除外先もそのディレクトリの下で照合する（PR #131 の 3 回目のレビュー指摘。`..` を
+    /// 字句的に解くと、リンクの隣の別のディレクトリを監視していた）
+    #[cfg(unix)]
+    #[test]
+    fn dotdot_の直前がシンボリックリンクでも_os_が解決するディレクトリを監視する() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        // base/link → base/other/child。`base/link/..` は OS では base/other
+        std::fs::create_dir_all(base.join("other").join("child")).unwrap();
+        std::fs::create_dir_all(base.join("other").join("site").join("dist")).unwrap();
+        // 字句的に解いたときに監視してしまう方（base/site）
+        std::fs::create_dir_all(base.join("site")).unwrap();
+        std::os::unix::fs::symlink(base.join("other").join("child"), base.join("link")).unwrap();
+        let root = base.join("link").join("..").join("site");
+        let real_site = base.join("other").join("site");
+        std::thread::sleep(Duration::from_millis(200));
+
+        let (called_tx, called_rx) = mpsc::channel();
+        let _handle = watch(
+            std::slice::from_ref(&root),
+            WatchIgnore::new(vec![real_site.join("dist")]),
+            Duration::from_millis(50),
+            move |changed| {
+                let _ = called_tx.send(changed.to_vec());
+            },
+        )
+        .unwrap();
+
+        // 字句的に解いた先（base/site）は監視していない
+        std::fs::write(base.join("site").join("x.md"), "x").unwrap();
+        // 解決した形で書いた除外先は除く
+        std::fs::write(real_site.join("dist").join("index.html"), "x").unwrap();
+        assert!(
+            called_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "監視していないディレクトリか除外先の変更で呼ばれた"
+        );
+
+        std::fs::write(real_site.join("a.md"), "# a\n").unwrap();
+        let changed = called_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("OS が解決するディレクトリの変更で呼ばれない");
         assert!(changed.iter().any(|p| p.ends_with("a.md")), "{changed:?}");
     }
 
