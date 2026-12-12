@@ -24,6 +24,10 @@ updates:
         versions: [">= 0.7.0"]
       - dependency-name: vaporetto_rules
         versions: [">= 0.7.0"]
+      # 1.4.0 の CommonMark の整形が日本語の強調の前後の文字を数値文字参照に変える（Cargo.toml の comrak の
+      # コメント。v0.23 Phase 111）。直った版が出たら、docs の `setoka fmt --check` で確かめて手動で上げる
+      - dependency-name: comrak
+        versions: [">= 1.4.0"]
     groups:
       # 本文 HTML が変わりうる依存。スナップショットの確認と CACHE_FORMAT_VERSION の bump が
       # 要るので、ほかの依存のマージを止めないよう別の PR にする（組は上から順に当てはめる）

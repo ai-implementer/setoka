@@ -175,6 +175,14 @@ pub(crate) fn collect_plain_text(text: &str, opts: &MarkdownOptions) -> String {
             NodeValue::Text(t) => out.push_str(t),
             NodeValue::Code(c) => out.push_str(&c.literal),
             NodeValue::Math(m) => out.push_str(&m.literal),
+            // ブロック数式（`math_dollars_block`。comrak 1.x）も段落の中の数式と同じく本文に入れる。
+            // 段落と同じくブロックの開始で改行を入れる
+            NodeValue::MathBlock(m) => {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&m.literal);
+            }
             NodeValue::SoftBreak | NodeValue::LineBreak => out.push(' '),
             // ブロックの開始で改行を入れる（トークナイズの文脈を切る）
             NodeValue::Paragraph | NodeValue::Item(_)
@@ -213,6 +221,19 @@ mod tests {
         assert!(!text.contains("**"), "{text}");
         assert!(!text.contains("example.com"), "URL は索引しない: {text}");
         assert!(text.contains("次の段落。"));
+    }
+
+    /// ブロック数式（comrak 1.x の `math_dollars_block`）も段落の中の数式と同じく取り出す（v0.23 Phase 111。
+    /// 拡張を有効にする前は段落の中の `Math` だったので取り出せていた）
+    #[test]
+    fn プレーンテキスト抽出はブロック数式も含める() {
+        let text = collect_plain_text(
+            "前の段落と $x^2$。\n\n$$\nE = mc^2\n$$\n\n次の段落。\n",
+            &MarkdownOptions::default(),
+        );
+        assert!(text.contains("x^2"), "{text}");
+        assert!(text.contains("\nE = mc^2"), "{text}");
+        assert!(text.contains("次の段落。"), "{text}");
     }
 
     #[test]

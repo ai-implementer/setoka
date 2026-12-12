@@ -157,9 +157,31 @@ fn 数式の_dollar_区切りは温存される() {
     let out = format_str(MATH_SAMPLE);
     assert!(out.contains("$x^2 + y^2$"), "out:\n{out}");
     assert!(out.contains("$`a+b`$"), "out:\n{out}");
+    // ブロック数式は改行を保つ（math_dollars_block。無効だと comrak 1.3 の整形が 1 行にまとめる）
     assert!(out.contains("$$\n\\int_0^1 f(x) \\, dx\n$$"), "out:\n{out}");
-    // 通貨表記は数式化も $ エスケープもされない
-    assert!(out.contains("コーヒーは $5、ランチは $12"), "out:\n{out}");
+    // 通貨表記は数式にならない。comrak 1.3 の整形は数式が有効だと文中の `$` をすべて `\$` にする
+    // （v0.23 Phase 111。以前はエスケープしなかった）
+    assert!(
+        out.contains("コーヒーは \\$5、ランチは \\$12"),
+        "out:\n{out}"
+    );
+}
+
+/// 日本語の約物に隣接した強調（cjk_friendly_emphasis）を整形が書いたまま残す。comrak 1.4.0 の整形は
+/// 強調の前後の文字を数値文字参照（`&#12399;`）に変えて、この原稿を壊した（v0.23 Phase 111 で 1.3 に止めた理由）
+#[test]
+fn 日本語の約物に隣接した強調は整形で変わらない() {
+    let body = "# 強調\n\n\
+                これは**「重要」**です。\n\n\
+                **この文は重要です。**但し例外もあります。\n\n\
+                これは*「強調」*です。\n\n\
+                これは~~「取消」~~です。\n\n\
+                [リンク](a.md)**強調**です。\n\n\
+                **「重要」**[リンク](a.md)です。\n\n\
+                日本語**English**日本語。\n\n\
+                「**引用**」です。\n";
+    let src = format!("---\ntitle: 強調\n---\n\n{body}");
+    assert_eq!(format_str(&src), src);
 }
 
 #[test]
@@ -167,6 +189,30 @@ fn 数式でも整形は冪等() {
     let once = format_str(MATH_SAMPLE);
     let twice = format_str(&once);
     assert_eq!(once, twice, "format(format(x)) == format(x)");
+}
+
+/// ブロック数式（math_dollars_block）の書き方ごとの整形（v0.23 Phase 111）。行の頭の `$$` だけの行から
+/// 始まる式はブロックになり、改行を保つ（リスト・注記の中でも）。直前の段落に続けて書くと空行が入る。
+/// 文中の `$$ x $$` は段落の中の数式のまま。閉じない `$$` はコードブロックと同じく文書の終わりまでが式に
+/// なり、整形が閉じの `$$` を足す
+#[test]
+fn ブロック数式の書き方ごとの整形() {
+    let src = "---\ntitle: t\n---\n\n# t\n\n\
+               直前の行に続ける\n$$\na + b\n$$\n\n\
+               一行で $$ x $$ と書く。\n\n\
+               - リストの中\n\n  $$\n  c + d\n  $$\n\n\
+               > [!NOTE]\n> 注記の中\n>\n> $$\n> e + f\n> $$\n\n\
+               最後の段落。\n\n$$\n閉じない式\n";
+    let out = format_str(src);
+    assert!(
+        out.contains("直前の行に続ける\n\n$$\na + b\n$$\n"),
+        "out:\n{out}"
+    );
+    assert!(out.contains("一行で $$ x $$ と書く。"), "out:\n{out}");
+    assert!(out.contains("  $$\n  c + d\n  $$\n"), "out:\n{out}");
+    assert!(out.contains("> $$\n> e + f\n> $$\n"), "out:\n{out}");
+    assert!(out.ends_with("$$\n閉じない式\n$$\n"), "out:\n{out}");
+    assert_eq!(format_str(&out), out, "format(format(x)) == format(x)");
 }
 
 #[test]

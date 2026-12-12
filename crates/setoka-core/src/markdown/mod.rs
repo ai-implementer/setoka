@@ -92,10 +92,10 @@ pub(crate) fn replace_with_html(node: &AstNode<'_>, html: String) {
 }
 
 fn html_block(literal: String) -> NodeValue {
-    NodeValue::HtmlBlock(NodeHtmlBlock {
-        block_type: 6,
-        literal,
-    })
+    // comrak 1.x で構造体は `#[non_exhaustive]` になったので `new` で作る（`new` の種別は 0。0.59 までと同じ 6 にする）
+    let mut block = NodeHtmlBlock::new(literal);
+    block.block_type = 6;
+    NodeValue::HtmlBlock(block)
 }
 
 /// comrak のオプションを組み立てる（凍結: GFM 拡張＋YAML frontmatter＋header_ids）。
@@ -117,6 +117,11 @@ fn comrak_options(opts: &MarkdownOptions) -> Options<'static> {
     if opts.math {
         options.extension.math_dollars = true; // $...$ / $$...$$（通貨 $100 等は弾かれる）
         options.extension.math_code = true; // $`...`$（```math フェンスは CodeBlock のまま）
+        // 行の頭の `$$` から始まるブロック数式（`$$` の行・式・`$$` の行）を段落の中の数式ではなく
+        // ブロック（`MathBlock`。HTML は `<div data-math-style="display">`）として読む。comrak 1.3 の
+        // 整形は段落の中の数式の改行を空白に変えるので、無効だと `setoka fmt` が複数行の式を 1 行に
+        // まとめる（v0.23 Phase 111）
+        options.extension.math_dollars_block = true;
     }
     options.extension.front_matter_delimiter = Some("---".to_string());
     options.extension.header_id_prefix = Some(String::new());

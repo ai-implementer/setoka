@@ -364,7 +364,14 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   - 画像の `alt` を除外するのは整合性上の必須条件（comrak が alt を生 HTML 不可の文脈で
     描くため `alt="&lt;abbr …"` に化ける）
 - comrak の API: `render.r#unsafe`（unsafe_ ではない）/ 見出し id の接頭辞は `header_id_prefix`
-  （`header_ids` は無い）/ `format_html` 系は fmt::Write（String）出力
+  （`header_ids` は無い）/ `format_html` 系は fmt::Write（String）出力 / 1.x のノードの構造体は
+  `#[non_exhaustive]` なので `NodeHtmlBlock::new` などで作ってからフィールドを書く（構造体の式で書けない）
+- **comrak は 1.3.x に止めている**（v0.23 Phase 111。Cargo.toml の `~1.3` と dependabot の ignore）。1.4.0 の
+  整形は強調の前後の文字を数値文字参照に変えるときに `cjk_friendly_emphasis` を見ず、`setoka fmt` が日本語の
+  原稿を壊す。上げるときは dependency-update スキルの「手で上げる依存」
+- **ブロック数式は拡張 `math_dollars_block` で読む**（`MathBlock`。HTML は `<div data-math-style="display">`）。
+  無効にすると comrak 1.3 の整形が段落の中の数式の改行を空白に変え、`setoka fmt` が複数行の式を 1 行に
+  まとめる。数式が有効なとき、整形は文中の `$` をすべて `\$` にする（用語集の見出しの `escape_heading` も合わせている）
 
 ### watch と dev サーバ
 

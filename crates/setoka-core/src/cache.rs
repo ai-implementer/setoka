@@ -93,7 +93,12 @@ use crate::urlpath::rel_to_slash;
 ///   タブなど）が読めるようになり、そうした API 仕様のブロックの本文 HTML がエラーボックスから描画に変わる。
 ///   本文のキャッシュは原稿のハッシュで照合するので、版を上げないと古いエラーボックスが残る（PR #131 の
 ///   レビュー指摘。試験用のプロジェクトの指紋は変わらない）
-pub const CACHE_FORMAT_VERSION: u32 = 35;
+/// - v36: comrak 0.59 → 1.3.0 と拡張 `math_dollars_block`（v0.23 Phase 111）。行の頭の `$$` から始まる
+///   ブロック数式の本文 HTML が `<p><span data-math-style="display">` から `<div data-math-style="display">` に
+///   変わる。ほかに 1.x の仕様の変化（記号だけの見出しの id・同じ脚注の定義の重複・`>[!NOTE]`・表の `\\|`・
+///   `_www.…_` の自動リンク）と、llms の正規形（整形）の変化（数式が有効なときの `$` のエスケープ・説明の
+///   直前に空行の無い定義リスト）
+pub const CACHE_FORMAT_VERSION: u32 = 36;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -106,8 +111,8 @@ pub const CACHE_FORMAT_VERSION: u32 = 35;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    35,
-    "642febf4b03be2f85f6bd69a8e9f3dc84d6252d5802ca57c6de910a75366e12f",
+    36,
+    "647dd5c6092aa4ed2a047a4545b8911ae475986df34f9bfd31d40dfc94b67763",
 );
 
 /// パス1（extract_meta）の結果
