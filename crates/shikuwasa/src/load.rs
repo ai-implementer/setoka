@@ -246,7 +246,8 @@ fn scan_message(e: &ScanError) -> String {
         }
         "while parsing node, found unknown anchor" => "定義されていない別名（`*名前`）があります",
         "recursion limit exceeded" => "入れ子が深すぎます",
-        // saphyr は `title:<タブ>値` を通さない（置き換え前の serde_yaml_ng は通していた）
+        // saphyr 0.4 から、`:` の後のタブは普通の値の前なら区切りとして通す（`title:<タブ>値`）。
+        // タブの後に `-` の並びや別のキーが来るとこのエラーになる（0.3 は値の前でもこのエラーだった）
         "':' must be followed by a valid YAML whitespace" => {
             "`:` の後にタブがあります（`:` の後は空白にしてください）"
         }

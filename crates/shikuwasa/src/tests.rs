@@ -106,6 +106,29 @@ fn 別名の展開は上限ちょうどまで通し超えたら日本語のエ�
     assert_eq!(e.line, 2, "{e}");
 }
 
+/// saphyr 0.4 で変わった読み方（shikuwasa 0.2.0。YAML 1.2 の仕様どおり）。以前はどれも構文エラーだった
+#[test]
+fn saphyr_0_4_で読めるようになった書き方() {
+    // `:` の後のタブは、普通の値の前なら区切りとして読む
+    let tab = root("title:\tx\n");
+    let (k, v) = &entries(&tab)[0];
+    assert_eq!(k.as_scalar().unwrap().text, "title");
+    assert_eq!(v.as_scalar().unwrap().text, "x");
+    // フロー（`[ ]`）の中の値は末尾が `-` でもよい（`-` で始まる値はまだエラー）
+    let flow = root("a: [x -]\n");
+    let seq = entries(&flow)[0].1.as_sequence().expect("配列");
+    assert_eq!(seq[0].as_scalar().unwrap().text, "x -");
+    assert!(parse("a: [-, x]\n").is_err());
+}
+
+/// saphyr 0.4 から、ブロックスカラー（`|` / `>`）の位置は中身ではなく `|` / `>` を指す（libyaml と同じ）
+#[test]
+fn ブロックスカラーの位置は指示子を指す() {
+    let text = "a: |\n  x\n";
+    let block = root(text);
+    assert_eq!(entries(&block)[0].1.offset, text.find('|').unwrap());
+}
+
 #[test]
 fn エラーは日本語で位置は行とバイト基準の列() {
     let e = parse("タイトル: x\ntitle: a\ntitle: b\n").unwrap_err();
@@ -116,8 +139,11 @@ fn エラーは日本語で位置は行とバイト基準の列() {
     // 列はバイト基準（「タイトル」は 12 バイト）
     let e = parse("タイトル: [x\n").unwrap_err();
     assert!(e.message.contains("閉じていません"), "{e}");
-    let e = parse("title:\tx\n").unwrap_err();
-    assert!(e.message.contains("タブ"), "{e}");
+    // `:` の後のタブの後に `-` の並びが来るのは、saphyr 0.4 でもエラー（タブの字下げと同じ扱い）
+    let e = parse("a:\t- x\n").unwrap_err();
+    assert!(e.message.contains("`:` の後にタブ"), "{e}");
+    let e = parse("a:\n\tb: 1\n").unwrap_err();
+    assert!(e.message.contains("タブで字下げ"), "{e}");
     let e = parse("a: 1\n---\nb: 2\n").unwrap_err();
     assert_eq!(e.line, 3, "2 つ目の文書の位置: {e}");
     assert!(e.message.contains("複数"), "{e}");

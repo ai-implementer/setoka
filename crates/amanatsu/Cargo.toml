@@ -5,7 +5,7 @@ name = "amanatsu"
 # 一体・repository は monorepo を指す）。バージョンは workspace と独立で、変更時にだけ上げて publish する
 # （手順は `publish-crate` スキル）
 description = "Render OpenAPI 3.x, Swagger 2.0 and JSON Schema documents (YAML or JSON) to static HTML without JavaScript"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

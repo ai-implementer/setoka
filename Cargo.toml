@@ -52,8 +52,8 @@ serde_json = "1"
 # 読み、型の解釈は shikuwasa が行う（Phase 88。v0.22 Phase 102 で yaml.rs から切り出した。serde_yaml_ng は依存の unsafe-libyaml が
 # メンテナンス終了）。saphyr の既定 feature は encoding だけで、文字列から読むので使わない。
 # saphyr-parser はイベントを数えて別名の展開に上限を掛けるために直接使う（saphyr と同じ版にする。使うのは shikuwasa だけ）
-saphyr = { version = "0.3.3", default-features = false }
-saphyr-parser = "0.3.3"
+saphyr = { version = "0.4.1", default-features = false }
+saphyr-parser = "0.4.1"
 # --- 検索（Phase 3）---
 # term 辞書＋タイポトレランス（Levenshtein オートマトン）。純 Rust・wasm 可
 fst = { version = "0.4", features = ["levenshtein"] }
@@ -82,10 +82,9 @@ walkdir = "2"
 # Unix は dev / inode、Windows はファイル ID）。walkdir の依存として既に入っている crate
 same-file = "1"
 globset = "0.4"
-# 9.0 は rc 段階のため 8.2 に固定。debounce とイベントの種類の絞り込みは
-# jabara（旧 setoka-server）の監視スレッドで行う（debouncer は種類を捨てるので使わない。
-# Linux の inotify が届ける「開いただけ」のイベントで再ビルドが止まらなくなる）
-notify = "8.2"
+# debounce とイベントの種類の絞り込みは jabara（旧 setoka-server）の監視スレッドで行う（debouncer は
+# 種類を捨てるので使わない。Linux の inotify が届ける「開いただけ」のイベントで再ビルドが止まらなくなる）
+notify = "9.0"
 # 既定の features（json・form・query の extractor・matched-path 等）は使わないので外し、配信に要る
 # http1・`axum::serve` の tokio・ライブリロードの ws だけを指定する（v0.20 Phase 93）
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
@@ -120,7 +119,7 @@ tankan = { path = "crates/tankan" }
 kabosu = { path = "crates/kabosu" }
 # YAML の安全な読み込み（setoka 非依存の汎用ライブラリ。v0.22 Phase 102。frontmatter と API 仕様が使う）。
 # 公開した crate（amanatsu）が依存するので版も書く（crates.io の shikuwasa を指す。path は開発用）
-shikuwasa = { path = "crates/shikuwasa", version = "0.1.0" }
+shikuwasa = { path = "crates/shikuwasa", version = "0.2.0" }
 # API 仕様（OpenAPI / JSON Schema）の静的 HTML 化（setoka 非依存の汎用ライブラリ。v0.22 Phase 103。setoka-render が使う）
 amanatsu = { path = "crates/amanatsu" }
 # 日本語の表記ゆれの検査（setoka 非依存・依存ゼロの汎用ライブラリ。v0.22 Phase 104。setoka-core の lint が使う）
