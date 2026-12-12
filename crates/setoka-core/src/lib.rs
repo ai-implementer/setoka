@@ -476,7 +476,7 @@ fn glossary_page(content_dir: &Path, opts: &MarkdownOptions) -> Result<Option<Pa
         "" => scan::stem_title(&rel),
         title => title.to_string(),
     };
-    let source = markdown::glossary::page_markdown(&heading, &opts.glossary.terms);
+    let source = markdown::glossary::page_markdown(&heading, &opts.glossary.terms, opts.math);
     let src = content_dir.join(&rel);
     let meta = markdown::extract_meta(&source, opts, &src)?;
     let title = meta
@@ -520,7 +520,10 @@ fn search_result_page(
         title => title.to_string(),
     };
     // タイトルの Markdown の記号は文字のまま出す（用語集と同じ。B8）
-    let source = format!("# {}\n", markdown::glossary::escape_heading(&heading));
+    let source = format!(
+        "# {}\n",
+        markdown::glossary::escape_heading(&heading, opts.math)
+    );
     let src = content_dir.join(&rel);
     let meta = markdown::extract_meta(&source, opts, &src)?;
     let title = meta

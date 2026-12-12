@@ -575,7 +575,8 @@ fn 用語集ページは_fmt_の正規形と一致する() {
 }
 
 /// 用語の Markdown の記号は見出しの文字のまま出す（B8。`__init__` が太字に、`Vec<T>` の
-/// `<T>` が生 HTML として消えていた）。生成した原稿は fmt の正規形のまま
+/// `<T>` が生 HTML として消えていた）。生成した原稿は fmt の正規形のまま。
+/// `$` は数式が有効なときだけエスケープする（comrak 1.3 の整形に合わせる。v0.23 Phase 111）ので、両方で確かめる
 #[test]
 fn 用語集の用語は_markdown_の記号を文字のまま出す() {
     let dir = tempfile::tempdir().unwrap();
@@ -590,29 +591,35 @@ fn 用語集の用語は_markdown_の記号を文字のまま出す() {
         ("&copy;", "実体参照"),
         ("`code`", "コード"),
         ("$PATH", "環境変数"),
+        ("$x$", "ドルで囲む"),
         ("a\\b", "バックスラッシュ"),
         ("{#id}", "属性"),
         ("~~x~~", "取り消し線"),
         ("!x", "感嘆符"),
     ];
-    let opts = glossary_opts(&terms, "glossary");
-    let site = build_site_model(dir.path(), &[], &opts).unwrap();
-    let page = site.pages.iter().find(|p| p.is_generated()).unwrap();
-    let mut titles: Vec<&str> = page
-        .toc
-        .iter()
-        .skip(1) // h1
-        .map(|t| t.text.as_str())
-        .collect();
-    titles.sort_unstable();
-    let mut expected: Vec<&str> = terms.iter().map(|(t, _)| *t).collect();
-    expected.sort_unstable();
-    assert_eq!(titles, expected);
-    assert_eq!(
-        setoka_core::format_document(page, &opts).unwrap(),
-        page.source,
-        "生成 Markdown が fmt の正規形でない"
-    );
+    for math in [true, false] {
+        let opts = MarkdownOptions {
+            math,
+            ..glossary_opts(&terms, "glossary")
+        };
+        let site = build_site_model(dir.path(), &[], &opts).unwrap();
+        let page = site.pages.iter().find(|p| p.is_generated()).unwrap();
+        let mut titles: Vec<&str> = page
+            .toc
+            .iter()
+            .skip(1) // h1
+            .map(|t| t.text.as_str())
+            .collect();
+        titles.sort_unstable();
+        let mut expected: Vec<&str> = terms.iter().map(|(t, _)| *t).collect();
+        expected.sort_unstable();
+        assert_eq!(titles, expected, "math = {math}");
+        assert_eq!(
+            setoka_core::format_document(page, &opts).unwrap(),
+            page.source,
+            "生成 Markdown が fmt の正規形でない（math = {math}）"
+        );
+    }
 }
 
 #[test]

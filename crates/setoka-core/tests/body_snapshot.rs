@@ -107,7 +107,8 @@ title: alerts と脚注
 "#;
 
 /// Phase 8 記法（数式）。comrak の出力形を固定する:
-/// - $..$ → span[data-math-style="inline"] / $$..$$ → span[data-math-style="display"]
+/// - $..$ → span[data-math-style="inline"] / 段落の中の $$..$$ → span[data-math-style="display"] /
+///   行の頭の `$$` の行から始まるブロック数式 → div[data-math-style="display"]（math_dollars_block。v0.23 Phase 111）
 /// - $`..`$ → code[data-math-style="inline"] / ```math → pre>code.language-math
 /// - 通貨表記（直後が数字の $）は数式化されない・literal は HTML エスケープされる
 const MATH: &str = r#"---

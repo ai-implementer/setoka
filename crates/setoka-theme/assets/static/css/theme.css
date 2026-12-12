@@ -1474,8 +1474,10 @@ body.has-copy-js .markdown-body pre.highlight[data-lang]::before {
 
 /* ---- 数式（KaTeX。katex-init.js が [data-math-style] を描画結果に置換） ---- */
 
-/* 描画前・KaTeX 無効時の $$..$$（comrak はインライン span で出す）: 原文をブロック表示 */
-.markdown-body span[data-math-style="display"] {
+/* 描画前・KaTeX 無効時の $$..$$: 原文をブロック表示。段落の中の $$..$$ は span、行の頭の $$ から
+   始まるブロック数式は div（comrak 1.x の math_dollars_block。v0.23 Phase 111）で出る */
+.markdown-body span[data-math-style="display"],
+.markdown-body div[data-math-style="display"] {
   display: block;
   margin: 1rem 0;
   overflow-x: auto;
@@ -2005,7 +2007,8 @@ body.has-copy-js .markdown-body pre.highlight[data-lang]::before {
 
   /* 数式: スクロール不能なのではみ出しは overflow visible で許容 */
   .markdown-body .math-display,
-  .markdown-body span[data-math-style="display"] {
+  .markdown-body span[data-math-style="display"],
+  .markdown-body div[data-math-style="display"] {
     overflow-x: visible;
   }
 

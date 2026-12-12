@@ -238,8 +238,9 @@ pub(crate) fn page_rel(opts: &GlossaryOptions) -> Option<std::path::PathBuf> {
 pub(crate) fn page_markdown(
     title: &str,
     terms: &std::collections::BTreeMap<String, String>,
+    math: bool,
 ) -> String {
-    let mut out = format!("# {}\n", escape_heading(title));
+    let mut out = format!("# {}\n", escape_heading(title, math));
     // BTreeMap のキー順 = 決定的（rayon の並列化があっても出力バイトは同一）
     for (term, desc) in terms {
         if term.is_empty() || desc.is_empty() {
@@ -247,7 +248,7 @@ pub(crate) fn page_markdown(
         }
         out.push_str(&format!(
             "\n## {}\n\n{}\n",
-            escape_heading(term),
+            escape_heading(term, math),
             desc.trim()
         ));
     }
@@ -256,16 +257,18 @@ pub(crate) fn page_markdown(
 
 /// 見出しに埋める用語・タイトル（用語集と検索結果ページ）の Markdown の記号を `\` でエスケープする
 /// （B8。以前は生のまま埋めたので、`__init__` は太字に、`Vec<T>` の `<T>` は生 HTML として消えていた）。
-/// 記号の集合は comrak の正規形（`setoka fmt`）が見出しでエスケープするものと同じ（`|`・`{`・`$` は
-/// エスケープしない。`$x$` のように `$` で囲んだ用語は数式になる）。説明文は Markdown として
-/// 書けるのでエスケープしない
-pub(crate) fn escape_heading(text: &str) -> String {
+/// 記号の集合は comrak の正規形（`setoka fmt`）が見出しでエスケープするものと同じ（`|`・`{` は
+/// エスケープしない）。`$` は数式が有効（`math`）なときだけエスケープする（comrak 1.3 の整形は数式が
+/// 有効だと文中の `$` をすべてエスケープする。v0.23 Phase 111。以前はエスケープせず、`$x$` のように
+/// `$` で囲んだ用語は数式になった）。説明文は Markdown として書けるのでエスケープしない
+pub(crate) fn escape_heading(text: &str, math: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(
             c,
             '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '!' | '~' | '&'
-        ) {
+        ) || (math && c == '$')
+        {
             out.push('\\');
         }
         out.push(c);
