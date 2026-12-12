@@ -116,26 +116,23 @@ impl WatchIgnore {
     /// `.claude/worktrees/…`）に `.` 始まりがあるだけで全イベントを捨て、
     /// 再ビルドが黙って止まる。ルート外のパスは全構成要素で判定する
     pub fn is_ignored(&self, path: &Path) -> bool {
-        if self.dirs.iter().any(|dir| path.starts_with(dir)) {
+        // [`watch`] が準備したとき（監視ルートを持つとき）は、変更パスを OS が解決したパス 1 つに
+        // 読み替え、解決した除外先と比べる。書いた形の前方一致は使わない = `/site/dist/../content/a.md`
+        // は文字列の上では `/site/dist` の下でも、実際は除外先の外にある（PR #131 の 5 回目の指摘）。
+        // 準備していないとき（`is_ignored` を直接呼ぶとき）は、書いた形どうしで比べる
+        let (excluded, rel) = match self.locate(path) {
+            Some((real, rel)) => (self.real_dirs.iter().any(|dir| real.starts_with(dir)), rel),
+            None => (
+                self.dirs
+                    .iter()
+                    .chain(&self.real_dirs)
+                    .any(|dir| path.starts_with(dir)),
+                path.to_path_buf(),
+            ),
+        };
+        if excluded {
             return true;
         }
-        // 書いた形が違っても（`..` やシンボリックリンクを経由した監視ルート）、OS が解決した
-        // パスどうしで比べて除外する（[`watch`] が解決したルートと除外先を持たせたときだけ）。
-        // イベントのパスが登録した形でも解決した形でも当たるよう、生のパスと、変更パスを含む
-        // すべての監視ルートで読み替えた候補のどれかが当たれば除外する（入れ子のルートでは、
-        // どのルートの登録がイベントを出したか分からないので、登録の順に依らないようにする）
-        let mut candidates = std::iter::once(path.to_path_buf()).chain(self.real_paths(path));
-        if candidates.any(|candidate| self.real_dirs.iter().any(|dir| candidate.starts_with(dir))) {
-            return true;
-        }
-        // 隠しディレクトリは、変更パスを含むいちばん深いルートからの相対パスで見る（登録の順に依らない）
-        let rel = self
-            .roots
-            .iter()
-            .chain(&self.real_roots)
-            .filter_map(|root| path.strip_prefix(root).ok())
-            .min_by_key(|rel| rel.components().count())
-            .unwrap_or(path);
         if rel.components().any(|c| {
             c.as_os_str()
                 .to_str()
@@ -146,13 +143,26 @@ impl WatchIgnore {
         self.extra.as_ref().is_some_and(|f| f(path))
     }
 
-    /// 変更パスを、それを含む監視ルートごとに、OS が解決したルートの下のパスへ読み替えた候補。
-    /// 変更パスは登録したルートに名前をつないだ形で届く（notify 9）ので、ルートだけを解決すればよい
-    fn real_paths<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+    /// 変更パスを含む監視ルートのうち、いちばん深いもの（相対パスがいちばん短くなるもの）を使って、
+    /// OS が解決したパス（解決したルートに相対パスをつないだもの）と、そのルートからの相対パスを返す。
+    /// 変更パスは登録したルートに名前をつないだ形で届く（notify 9）ので、ルートだけを解決すればよく、
+    /// いちばん深いルートを使えば、相対パスの中の解いていないリンクがいちばん少ない（入れ子のルートで、
+    /// 親のルートから読み替えると、リンクを解かないまま見かけ上だけ除外先の下に入ることがある）。
+    /// イベントのパスが登録した形でも解決した形でも当たるよう、両方のルートの形で探す。
+    /// どのルートの下でもない（準備していない）なら `None`
+    fn locate(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
         self.roots
             .iter()
-            .zip(&self.real_roots)
-            .filter_map(move |(root, real)| path.strip_prefix(root).ok().map(|rel| real.join(rel)))
+            .enumerate()
+            // 解決したルートが無い（準備せずに roots だけを持たせた）ときは書いた形を使う
+            .map(|(i, root)| (root, self.real_roots.get(i).unwrap_or(root)))
+            .flat_map(|(root, real)| {
+                [root, real].into_iter().filter_map(move |form| {
+                    let rel = path.strip_prefix(form).ok()?;
+                    Some((real.join(rel), rel.to_path_buf()))
+                })
+            })
+            .min_by_key(|(_, rel)| rel.components().count())
     }
 
     /// 監視ルートを受け取り、照合に使う形（絶対パス・OS が解決したルートと除外先）をそろえる。
@@ -194,7 +204,8 @@ impl WatchIgnore {
 /// どうしでも照合する。notify 9 はイベントのパスを登録した形のまま返すので、相対のルートや `..`・
 /// シンボリックリンクを経由したルートでは、変更パスが除外先（出力ディレクトリ）に前方一致せず、
 /// 再ビルドが連鎖しうる（PR #131 のレビュー指摘 3 回）。監視ルートが入れ子でも、照合は変更パスを含む
-/// すべてのルートで読み替えた候補で行うので、登録の順に依らない（4 回目の指摘）
+/// いちばん深いルートで解決したパスで行うので、登録の順に依らない（4 回目の指摘）。書いた形の前方一致は
+/// 使わない（`/site/dist/../content` の下は `/site/dist` の外。5 回目の指摘）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
@@ -724,6 +735,44 @@ mod tests {
             assert!(
                 !ignore.is_ignored(&source),
                 "{roots:?} の順で原稿まで除外した"
+            );
+        }
+    }
+
+    /// 書いた形では除外先の下に見えても、実際は除外先の外にある原稿は除外しない（PR #131 の
+    /// 5 回目の指摘）。`dist/../content` を監視したときと、除外先の中のリンクが除外先の外の原稿を
+    /// 指す入れ子のルートのとき
+    #[cfg(unix)]
+    #[test]
+    fn 書いた形で除外先の下に見えても実際に外なら除外しない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().canonicalize().unwrap().join("site");
+        std::fs::create_dir_all(site.join("dist")).unwrap();
+        std::fs::create_dir_all(site.join("content")).unwrap();
+
+        // `site/dist/../content` を監視する（OS では site/content）
+        let root = site.join("dist").join("..").join("content");
+        let mut ignore = WatchIgnore::new(vec![site.join("dist")]);
+        ignore.prepare(std::slice::from_ref(&root)).unwrap();
+        assert!(!ignore.is_ignored(&root.join("a.md")), "原稿を除外した");
+
+        // 除外先の中のリンク `site/dist/content-link` → `site/content` を、親の site と一緒に監視する
+        std::os::unix::fs::symlink(site.join("content"), site.join("dist").join("content-link"))
+            .unwrap();
+        let link = site.join("dist").join("content-link");
+        for roots in [
+            vec![site.clone(), link.clone()],
+            vec![link.clone(), site.clone()],
+        ] {
+            let mut ignore = WatchIgnore::new(vec![site.join("dist")]);
+            ignore.prepare(&roots).unwrap();
+            assert!(
+                !ignore.is_ignored(&link.join("a.md")),
+                "{roots:?} の順で、リンクの先の原稿を除外した"
+            );
+            assert!(
+                ignore.is_ignored(&site.join("dist").join("index.html")),
+                "{roots:?} の順で、出力を除外しない"
             );
         }
     }
