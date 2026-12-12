@@ -325,7 +325,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   出力はキャッシュしないので、`CACHE_FORMAT_VERSION` は上げない）
 - 工数: 小〜中
 
-### 113 汎用ライブラリの依存 ⬜
+### 113 汎用ライブラリの依存 ✅
 
 **概要**: 公開している crate の依存を上げる。shikuwasa の saphyr / saphyr-parser を 0.4 に、jabara の notify を 9 にする
 （shikuwasa の版しだいで amanatsu も）。setoka の出力は変えない見込み。
@@ -360,7 +360,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
 - 工数: 中
 - 順序: 111 より先に行った（12-08。ユーザが決めた）。出力を変えない見込みで、111・112 と触る所が別のため。開いていた
   dependabot の #121・#122（saphyr・saphyr-parser を片方ずつ上げてコンパイルが通らない）と #123（notify 9）は、この
-  Phase のマージ後に閉じる
+  Phase のマージ後に閉じた（12-12）
 - 決定（12-08。ユーザが推奨案で決めた）
   - saphyr 0.4 の新しい読み方を受け入れる（YAML 1.2 の仕様どおりで、今まで読めていた値は下の 1 つの場合を除いて変わらない）
   - shikuwasa 0.2.0・amanatsu 0.2.0（受け付ける YAML が変わるので、計画の決め方に従う）・jabara 0.2.0
@@ -415,7 +415,9 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     shikuwasa・amanatsu・jabara を一緒に包める。main（d621602）の setoka と今の setoka で、docs（API 仕様のページを
     含む）と雛形のサイトの dist・`check --format json` がバイト単位で同じ。監視（notify 9）は setoka-cli の結合テスト
     （`build --watch`・`dev`）が通る（Windows・macOS は CI の test-cross）
-  - 残り: fuzz.yml の shikuwasa の `parse` を手で 1 回（PR を push してから）・publish（shikuwasa → amanatsu、jabara）
+  - PR #131 でマージした（12-12。32bf3bf。レビューの指摘はすべて反映した）。fuzz.yml の shikuwasa の `parse` は PR の
+    ブランチで 1 回実行して成功した（run 48093586752）
+  - 残り: publish（shikuwasa → amanatsu、jabara。ユーザ）
 
 ### 114 検索 ⬜
 
