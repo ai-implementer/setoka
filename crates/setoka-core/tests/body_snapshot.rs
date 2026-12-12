@@ -107,8 +107,7 @@ title: alerts と脚注
 "#;
 
 /// Phase 8 記法（数式）。comrak の出力形を固定する:
-/// - $..$ → span[data-math-style="inline"] / 段落の中の $$..$$ → span[data-math-style="display"] /
-///   行の頭の `$$` の行から始まるブロック数式 → div[data-math-style="display"]（math_dollars_block。v0.23 Phase 111）
+/// - $..$ → span[data-math-style="inline"] / $$..$$ → span[data-math-style="display"]
 /// - $`..`$ → code[data-math-style="inline"] / ```math → pre>code.language-math
 /// - 通貨表記（直後が数字の $）は数式化されない・literal は HTML エスケープされる
 const MATH: &str = r#"---
@@ -149,6 +148,41 @@ fn 数式の_html_スナップショット() {
     // 通貨表記は数式化されない
     assert!(html.contains("$100 と $200"), "html:\n{html}");
     insta::assert_snapshot!("math_html", html);
+}
+
+/// 開始の `$$` と式を同じ行に書き、閉じの `$$` を次の行に書いた式の後ろの本文を、数式に取り込まない
+/// （PR #134 のレビュー指摘。comrak 1.x の拡張 `math_dollars_block` を使うと、閉じの `$$` をブロック数式の
+/// 開始として読み、後ろの見出しとリンクが数式になってリンク検査からも消えた。v0.23 Phase 111 で使わないことにした）
+#[test]
+fn 次の行で閉じる数式の後ろの見出しは見出しのまま() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("index.md"),
+        "# 数式\n\n$$x + y\n$$\n\n## 結果\n\n[参照](other.md)\n",
+    )
+    .unwrap();
+
+    let site = build_site_model(dir.path(), &[], &MarkdownOptions::default()).unwrap();
+    let page = &site.pages[0];
+    assert!(page.toc.iter().any(|t| t.text == "結果"), "{:?}", page.toc);
+    let html = render_body_html(
+        page,
+        &MarkdownOptions::default(),
+        &MermaidOnlyRenderer,
+        &NoopUrlRewriter,
+        None,
+    )
+    .unwrap()
+    .html;
+    assert!(
+        html.contains("<span data-math-style=\"display\">x + y\n</span>"),
+        "html:\n{html}"
+    );
+    assert!(html.contains("<h2 id=\"結果\">"), "html:\n{html}");
+    assert!(
+        html.contains("<a href=\"other.md\">参照</a>"),
+        "html:\n{html}"
+    );
 }
 
 /// 見出しのパーマリンク（Phase 78）: id は見出し自身・リンクは末尾に aria-label 付き。

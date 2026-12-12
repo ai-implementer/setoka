@@ -366,12 +366,14 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 - comrak の API: `render.r#unsafe`（unsafe_ ではない）/ 見出し id の接頭辞は `header_id_prefix`
   （`header_ids` は無い）/ `format_html` 系は fmt::Write（String）出力 / 1.x のノードの構造体は
   `#[non_exhaustive]` なので `NodeHtmlBlock::new` などで作ってからフィールドを書く（構造体の式で書けない）
-- **comrak は 1.3.x に止めている**（v0.23 Phase 111。Cargo.toml の `~1.3` と dependabot の ignore）。1.4.0 の
-  整形は強調の前後の文字を数値文字参照に変えるときに `cjk_friendly_emphasis` を見ず、`setoka fmt` が日本語の
-  原稿を壊す。上げるときは dependency-update スキルの「手で上げる依存」
-- **ブロック数式は拡張 `math_dollars_block` で読む**（`MathBlock`。HTML は `<div data-math-style="display">`）。
-  無効にすると comrak 1.3 の整形が段落の中の数式の改行を空白に変え、`setoka fmt` が複数行の式を 1 行に
-  まとめる。数式が有効なとき、整形は文中の `$` をすべて `\$` にする（用語集の見出しの `escape_heading` も合わせている）
+- **comrak は 1.2.0 に固定している**（v0.23 Phase 111。Cargo.toml の `=1.2.0` と dependabot の ignore）。
+  1.3.0 の整形は脚注のラベルの `$` を整形のたびにエスケープし直し（冪等でない）、複数行のインライン数式を
+  1 行にし（TeX の `%` のコメントで意味が変わる）、情報文字列の `&` を `&amp;` にする。1.4.0 はさらに、強調の
+  前後の文字を数値文字参照に変えるときに `cjk_friendly_emphasis` を見ず、日本語の原稿を壊す。上げるときは
+  dependency-update スキルの「手で上げる依存」
+- **拡張 `math_dollars_block` は使わない**。`$$x + y` の次の行の `$$` をブロック数式の開始として読み、後ろの本文を
+  巻き込む（PR #134 のレビュー指摘）。数式が有効なとき、整形は文中の `$` をすべて `\$` にする（用語集の見出しの
+  `escape_heading` も合わせている）
 
 ### watch と dev サーバ
 

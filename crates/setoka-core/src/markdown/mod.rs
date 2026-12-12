@@ -117,11 +117,8 @@ fn comrak_options(opts: &MarkdownOptions) -> Options<'static> {
     if opts.math {
         options.extension.math_dollars = true; // $...$ / $$...$$（通貨 $100 等は弾かれる）
         options.extension.math_code = true; // $`...`$（```math フェンスは CodeBlock のまま）
-        // 行の頭の `$$` から始まるブロック数式（`$$` の行・式・`$$` の行）を段落の中の数式ではなく
-        // ブロック（`MathBlock`。HTML は `<div data-math-style="display">`）として読む。comrak 1.3 の
-        // 整形は段落の中の数式の改行を空白に変えるので、無効だと `setoka fmt` が複数行の式を 1 行に
-        // まとめる（v0.23 Phase 111）
-        options.extension.math_dollars_block = true;
+        // 拡張 `math_dollars_block`（comrak 1.x）は使わない。`$$x + y` の次の行の `$$` をブロック数式の
+        // 開始として読み、後ろの本文を巻き込む（v0.23 Phase 111。PR #134 のレビュー指摘）
     }
     options.extension.front_matter_delimiter = Some("---".to_string());
     options.extension.header_id_prefix = Some(String::new());

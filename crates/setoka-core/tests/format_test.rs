@@ -157,10 +157,10 @@ fn 数式の_dollar_区切りは温存される() {
     let out = format_str(MATH_SAMPLE);
     assert!(out.contains("$x^2 + y^2$"), "out:\n{out}");
     assert!(out.contains("$`a+b`$"), "out:\n{out}");
-    // ブロック数式は改行を保つ（math_dollars_block。無効だと comrak 1.3 の整形が 1 行にまとめる）
+    // ブロック数式は改行を保つ（comrak 1.3.0 の整形は 1 行にまとめた）
     assert!(out.contains("$$\n\\int_0^1 f(x) \\, dx\n$$"), "out:\n{out}");
-    // 通貨表記は数式にならない。comrak 1.3 の整形は数式が有効だと文中の `$` をすべて `\$` にする
-    // （v0.23 Phase 111。以前はエスケープしなかった）
+    // 通貨表記は数式にならない。comrak 1.2 以降の整形は数式が有効だと文中の `$` をすべて `\$` にする
+    // （v0.23 Phase 111。0.59 まではエスケープしなかった）
     assert!(
         out.contains("コーヒーは \\$5、ランチは \\$12"),
         "out:\n{out}"
@@ -168,7 +168,7 @@ fn 数式の_dollar_区切りは温存される() {
 }
 
 /// 日本語の約物に隣接した強調（cjk_friendly_emphasis）を整形が書いたまま残す。comrak 1.4.0 の整形は
-/// 強調の前後の文字を数値文字参照（`&#12399;`）に変えて、この原稿を壊した（v0.23 Phase 111 で 1.3 に止めた理由）
+/// 強調の前後の文字を数値文字参照（`&#12399;`）に変えて、この原稿を壊した（v0.23 Phase 111 で 1.2.0 に止めた理由の 1 つ）
 #[test]
 fn 日本語の約物に隣接した強調は整形で変わらない() {
     let body = "# 強調\n\n\
@@ -191,28 +191,22 @@ fn 数式でも整形は冪等() {
     assert_eq!(once, twice, "format(format(x)) == format(x)");
 }
 
-/// ブロック数式（math_dollars_block）の書き方ごとの整形（v0.23 Phase 111）。行の頭の `$$` だけの行から
-/// 始まる式はブロックになり、改行を保つ（リスト・注記の中でも）。直前の段落に続けて書くと空行が入る。
-/// 文中の `$$ x $$` は段落の中の数式のまま。閉じない `$$` はコードブロックと同じく文書の終わりまでが式に
-/// なり、整形が閉じの `$$` を足す
+/// comrak 1.3.0 の整形で壊れた書き方を、整形が書いたまま残す（PR #134 のレビュー指摘。v0.23 Phase 111 で
+/// comrak を 1.2.0 に止めた理由）。1.3.0 は脚注のラベルの `$` を整形のたびにエスケープし直し（`[^$100]` →
+/// `[^\$100]` → `[^\\\$100]`）、複数行のインライン数式を 1 行にし（TeX の `%` のコメントが次の行まで
+/// 取り込んで意味が変わる）、情報文字列の `&` を `&amp;` にした
 #[test]
-fn ブロック数式の書き方ごとの整形() {
-    let src = "---\ntitle: t\n---\n\n# t\n\n\
-               直前の行に続ける\n$$\na + b\n$$\n\n\
-               一行で $$ x $$ と書く。\n\n\
-               - リストの中\n\n  $$\n  c + d\n  $$\n\n\
-               > [!NOTE]\n> 注記の中\n>\n> $$\n> e + f\n> $$\n\n\
-               最後の段落。\n\n$$\n閉じない式\n";
-    let out = format_str(src);
-    assert!(
-        out.contains("直前の行に続ける\n\n$$\na + b\n$$\n"),
-        "out:\n{out}"
-    );
-    assert!(out.contains("一行で $$ x $$ と書く。"), "out:\n{out}");
-    assert!(out.contains("  $$\n  c + d\n  $$\n"), "out:\n{out}");
-    assert!(out.contains("> $$\n> e + f\n> $$\n"), "out:\n{out}");
-    assert!(out.ends_with("$$\n閉じない式\n$$\n"), "out:\n{out}");
-    assert_eq!(format_str(&out), out, "format(format(x)) == format(x)");
+fn 脚注のラベル_複数行の数式_情報文字列は整形で変わらない() {
+    let body = "# t\n\n\
+                価格[^$100]。\n\n\
+                式 $x % comment\n+y$ の段落。\n\n\
+                $$x + y\n$$\n\n\
+                ```rust title=\"A & B\"\nfn a() {}\n```\n\n\
+                [^$100]:\n    説明\n";
+    let src = format!("---\ntitle: t\n---\n\n{body}");
+    let once = format_str(&src);
+    assert_eq!(once, src);
+    assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
 }
 
 #[test]
