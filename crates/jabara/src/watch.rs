@@ -88,6 +88,8 @@ pub struct WatchIgnore {
     real_roots: Vec<PathBuf>,
     /// `dirs` を OS が解決したパス（まだ無い部分は字句的に足す。[`watch`] が設定する）
     real_dirs: Vec<PathBuf>,
+    /// [`watch`] が照合の形をそろえたか（そろえたら、変更パスを解決して `real_dirs` と比べる）
+    prepared: bool,
 }
 
 /// 追加の除外述語（true なら除外）
@@ -116,23 +118,22 @@ impl WatchIgnore {
     /// `.claude/worktrees/…`）に `.` 始まりがあるだけで全イベントを捨て、
     /// 再ビルドが黙って止まる。ルート外のパスは全構成要素で判定する
     pub fn is_ignored(&self, path: &Path) -> bool {
-        // [`watch`] が準備したとき（監視ルートを持つとき）は、変更パスを OS が解決したパス 1 つに
-        // 読み替え、解決した除外先と比べる。書いた形の前方一致は使わない = `/site/dist/../content/a.md`
-        // は文字列の上では `/site/dist` の下でも、実際は除外先の外にある（PR #131 の 5 回目の指摘）。
+        // [`watch`] が準備したときは、変更パスそのものを OS に解決させ（[`resolve`]。`..` と途中の
+        // シンボリックリンクを解く）、解決した除外先と比べる。書いた形の前方一致は使わない:
+        // - `/site/dist/../content/a.md` は文字列の上では `/site/dist` の下でも、実際は外（5 回目の指摘）
+        // - 除外先そのものがリンク（`/project/dist` → `/external/output`）でも、イベントは
+        //   `/project/dist/…` の形で届くので、解決しないと当たらない（6 回目の指摘）
         // 準備していないとき（`is_ignored` を直接呼ぶとき）は、書いた形どうしで比べる
-        let (excluded, rel) = match self.locate(path) {
-            Some((real, rel)) => (self.real_dirs.iter().any(|dir| real.starts_with(dir)), rel),
-            None => (
-                self.dirs
-                    .iter()
-                    .chain(&self.real_dirs)
-                    .any(|dir| path.starts_with(dir)),
-                path.to_path_buf(),
-            ),
+        let excluded = if self.prepared {
+            let real = resolve(path);
+            self.real_dirs.iter().any(|dir| real.starts_with(dir))
+        } else {
+            self.dirs.iter().any(|dir| path.starts_with(dir))
         };
         if excluded {
             return true;
         }
+        let rel = self.relative_to_root(path).unwrap_or(path);
         if rel.components().any(|c| {
             c.as_os_str()
                 .to_str()
@@ -143,26 +144,15 @@ impl WatchIgnore {
         self.extra.as_ref().is_some_and(|f| f(path))
     }
 
-    /// 変更パスを含む監視ルートのうち、いちばん深いもの（相対パスがいちばん短くなるもの）を使って、
-    /// OS が解決したパス（解決したルートに相対パスをつないだもの）と、そのルートからの相対パスを返す。
-    /// 変更パスは登録したルートに名前をつないだ形で届く（notify 9）ので、ルートだけを解決すればよく、
-    /// いちばん深いルートを使えば、相対パスの中の解いていないリンクがいちばん少ない（入れ子のルートで、
-    /// 親のルートから読み替えると、リンクを解かないまま見かけ上だけ除外先の下に入ることがある）。
-    /// イベントのパスが登録した形でも解決した形でも当たるよう、両方のルートの形で探す。
-    /// どのルートの下でもない（準備していない）なら `None`
-    fn locate(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
+    /// 変更パスの、それを含む監視ルートのうちいちばん深いもの（相対パスがいちばん短くなるもの）からの
+    /// 相対パス（隠しディレクトリの判定に使う。登録の順に依らない）。イベントのパスが登録した形でも
+    /// 解決した形でも当たるよう、両方のルートの形で探す。どのルートの下でもなければ `None`
+    fn relative_to_root<'a>(&self, path: &'a Path) -> Option<&'a Path> {
         self.roots
             .iter()
-            .enumerate()
-            // 解決したルートが無い（準備せずに roots だけを持たせた）ときは書いた形を使う
-            .map(|(i, root)| (root, self.real_roots.get(i).unwrap_or(root)))
-            .flat_map(|(root, real)| {
-                [root, real].into_iter().filter_map(move |form| {
-                    let rel = path.strip_prefix(form).ok()?;
-                    Some((real.join(rel), rel.to_path_buf()))
-                })
-            })
-            .min_by_key(|(_, rel)| rel.components().count())
+            .chain(&self.real_roots)
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|rel| rel.components().count())
     }
 
     /// 監視ルートを受け取り、照合に使う形（絶対パス・OS が解決したルートと除外先）をそろえる。
@@ -185,6 +175,7 @@ impl WatchIgnore {
             .collect();
         self.real_dirs = self.dirs.iter().map(|dir| resolve(dir)).collect();
         self.roots = paths.clone();
+        self.prepared = true;
         Ok(paths)
     }
 }
@@ -199,13 +190,11 @@ impl WatchIgnore {
 ///
 /// 相対パスの `paths` はカレントディレクトリから絶対パスにして登録し（`..` は解かない = OS が
 /// 解決するディレクトリを監視する）、コールバックが受け取る変更パスもその形の絶対パスになる
-/// （notify 8 と同じ）。除外先（`ignore` の `dirs`）は、書いた形のままの照合に加えて、監視ルートと
-/// 除外先をそれぞれ OS が解決したパス（まだ無い除外先は、既にある親までを解決して残りをつなぐ）
-/// どうしでも照合する。notify 9 はイベントのパスを登録した形のまま返すので、相対のルートや `..`・
-/// シンボリックリンクを経由したルートでは、変更パスが除外先（出力ディレクトリ）に前方一致せず、
-/// 再ビルドが連鎖しうる（PR #131 のレビュー指摘 3 回）。監視ルートが入れ子でも、照合は変更パスを含む
-/// いちばん深いルートで解決したパスで行うので、登録の順に依らない（4 回目の指摘）。書いた形の前方一致は
-/// 使わない（`/site/dist/../content` の下は `/site/dist` の外。5 回目の指摘）
+/// （notify 8 と同じ）。除外先（`ignore` の `dirs`）との照合は、変更パスと除外先をそれぞれ OS が
+/// 解決したパス（既にある部分までを `canonicalize` し、まだ無い部分を字句的につなぐ）どうしで行う。
+/// notify 9 はイベントのパスを登録した形のまま返すので、書いた形どうしで比べると、相対のルート・
+/// `..` やシンボリックリンクを経由したルート・入れ子のルート・リンクの除外先で、除外先（出力
+/// ディレクトリ）の変更を除けなかったり、除外先の外の原稿まで除いたりする（PR #131 のレビュー指摘 6 回）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
@@ -775,6 +764,33 @@ mod tests {
                 "{roots:?} の順で、出力を除外しない"
             );
         }
+    }
+
+    /// 除外先そのものがシンボリックリンクでも、リンクを経由した形で届く変更を除外する（PR #131 の
+    /// 6 回目の指摘。inotify は `/project/dist` → `/external/output` の変更を `/project/dist/…` で
+    /// 届ける）。ルートの下の別のリンクが除外先の中を指すときも除外する
+    #[cfg(unix)]
+    #[test]
+    fn 除外先がシンボリックリンクでもリンクを経由した変更を除外する() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        let output = base.join("external").join("output");
+        std::fs::create_dir_all(project.join("content")).unwrap();
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(output.join("index.html"), "x").unwrap();
+        std::os::unix::fs::symlink(&output, project.join("dist")).unwrap();
+        // 原稿の側に、出力を指すリンクがある
+        std::os::unix::fs::symlink(&output, project.join("content").join("out-link")).unwrap();
+
+        let mut ignore = WatchIgnore::new(vec![project.join("dist")]);
+        ignore.prepare(std::slice::from_ref(&project)).unwrap();
+        // 既にあるファイルと、まだ無い（書き込み中・消えた）ファイルの両方
+        assert!(ignore.is_ignored(&project.join("dist").join("index.html")));
+        assert!(ignore.is_ignored(&project.join("dist").join("new.html")));
+        assert!(ignore.is_ignored(&project.join("content").join("out-link").join("index.html")));
+        // 原稿は除外しない
+        assert!(!ignore.is_ignored(&project.join("content").join("a.md")));
     }
 
     #[test]
