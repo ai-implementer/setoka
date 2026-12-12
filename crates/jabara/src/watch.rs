@@ -86,9 +86,7 @@ pub struct WatchIgnore {
     roots: Vec<PathBuf>,
     /// `roots` を OS が解決したパス（同じ順。[`watch`] が設定する）
     real_roots: Vec<PathBuf>,
-    /// `dirs` を OS が解決したパス（まだ無い部分は字句的に足す。[`watch`] が設定する）
-    real_dirs: Vec<PathBuf>,
-    /// [`watch`] が照合の形をそろえたか（そろえたら、変更パスを解決して `real_dirs` と比べる）
+    /// [`watch`] が照合の形をそろえたか（そろえたら、変更パスと除外先を照合のたびに解決して比べる）
     prepared: bool,
 }
 
@@ -126,11 +124,11 @@ impl WatchIgnore {
         // 準備していないとき（`is_ignored` を直接呼ぶとき）は、書いた形どうしで比べる
         let excluded = if self.prepared {
             let real = resolve(path);
-            // 除外先は、監視を始めたときに解決した形と、今の状態で解決し直した形の両方で比べる
-            // （監視中に除外先がリンクとして作られる・付け替えられることがある。PR #131 の
-            // 7 回目の指摘。setoka が渡す除外先は 2 つなので、照合ごとに解決し直しても軽い）
-            self.real_dirs.iter().any(|dir| real.starts_with(dir))
-                || self.dirs.iter().any(|dir| real.starts_with(resolve(dir)))
+            // 除外先も照合のたびに今の状態で解決する。監視中に除外先がリンクとして作られたり
+            // （7 回目の指摘）、リンクが付け替えられたり（前のリンク先は除外しない。8 回目の指摘）
+            // するので、監視を始めたときに解決した形は使わない。setoka が渡す除外先は 2 つなので、
+            // 照合ごとに解決し直しても軽い
+            self.dirs.iter().any(|dir| real.starts_with(resolve(dir)))
         } else {
             self.dirs.iter().any(|dir| path.starts_with(dir))
         };
@@ -159,7 +157,7 @@ impl WatchIgnore {
             .min_by_key(|rel| rel.components().count())
     }
 
-    /// 監視ルートを受け取り、照合に使う形（絶対パス・OS が解決したルートと除外先）をそろえる。
+    /// 監視ルートを受け取り、照合に使う形（絶対パスのルートと除外先・OS が解決したルート）をそろえる。
     /// [`watch`] が登録の前に呼ぶ。返すのは登録する形の監視ルート
     fn prepare(&mut self, paths: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
         let paths = paths
@@ -177,7 +175,6 @@ impl WatchIgnore {
             .iter()
             .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
             .collect();
-        self.real_dirs = self.dirs.iter().map(|dir| resolve(dir)).collect();
         self.roots = paths.clone();
         self.prepared = true;
         Ok(paths)
@@ -199,8 +196,8 @@ impl WatchIgnore {
 /// notify 9 はイベントのパスを登録した形のまま返すので、書いた形どうしで比べると、相対のルート・
 /// `..` やシンボリックリンクを経由したルート・入れ子のルート・リンクの除外先で、除外先（出力
 /// ディレクトリ）の変更を除けなかったり、除外先の外の原稿まで除いたりする（PR #131 のレビュー指摘 6 回）。
-/// 除外先は、監視を始めたときの形に加えて、照合のたびに今の状態でも解決し直す（監視中にリンクとして作られる
-/// ことがある。7 回目の指摘）
+/// 除外先は照合のたびに今の状態で解決する（監視中にリンクとして作られる・付け替えられることがある。
+/// 7・8 回目の指摘）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
@@ -820,6 +817,33 @@ mod tests {
         std::fs::write(output.join("index.html"), "x").unwrap();
         assert!(ignore.is_ignored(&project.join("dist").join("index.html")));
         assert!(!ignore.is_ignored(&project.join("a.md")));
+    }
+
+    /// 除外先のリンクを付け替えたら、前のリンク先の変更は除外しない（PR #131 の 8 回目の指摘。
+    /// 監視を始めたときに解決した形でも比べていたので、`dist` を `build` から `out` へ付け替えた後も
+    /// `build` の下の原稿の変更を捨てていた）
+    #[cfg(unix)]
+    #[test]
+    fn 除外先のリンクを付け替えたら前のリンク先は除外しない() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().canonicalize().unwrap().join("project");
+        let old_target = project.join("build");
+        let new_target = project.join("out");
+        std::fs::create_dir_all(&old_target).unwrap();
+        std::fs::create_dir_all(&new_target).unwrap();
+        let dist = project.join("dist");
+        std::os::unix::fs::symlink(&old_target, &dist).unwrap();
+
+        let mut ignore = WatchIgnore::new(vec![dist.clone()]);
+        ignore.prepare(std::slice::from_ref(&project)).unwrap();
+        assert!(ignore.is_ignored(&old_target.join("a.md")));
+
+        // dist を out へ付け替える
+        std::fs::remove_file(&dist).unwrap();
+        std::os::unix::fs::symlink(&new_target, &dist).unwrap();
+        assert!(!ignore.is_ignored(&old_target.join("a.md")));
+        assert!(ignore.is_ignored(&new_target.join("index.html")));
+        assert!(ignore.is_ignored(&dist.join("index.html")));
     }
 
     #[test]
