@@ -551,6 +551,9 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 
 - `setoka fmt` の不変条件: 本文は format_commonmark の正規形・**frontmatter は生テキストを
   バイト温存**・冪等・差分なしなら書き込まない（mtime 温存）
+  - **冪等は整形を繰り返して保証する**（`markdown::format_document` が出力を整形し直し、変わらなくなるまで。
+    上限 4 回）。comrak の整形は 1 回で正規形にならないことがある（1.2 の空行の無い定義リスト・数式の直後の
+    文字参照。PR #134 のレビュー指摘）。1 回だけの整形に戻すと `fmt` の直後の `fmt --check` が差分を出す
   - **改行コードは原稿のまま**（`format_document` は LF にそろえて整形し、`LineEnding::of` で
     原稿の改行コードへ戻す）。整形差分の判定は `same_ignoring_line_endings` を通す（fmt と
     check の 2 か所。`==` で比べると、Windows の git が CRLF で取り出した原稿がすべて差分になる。Phase 87）

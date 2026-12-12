@@ -209,6 +209,26 @@ fn 脚注のラベル_複数行の数式_情報文字列は整形で変わらな
     assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
 }
 
+/// comrak 1.2 の整形が 1 回で正規形にならない原稿でも、`setoka fmt` の結果は 1 回で安定する（PR #134 の
+/// レビュー指摘。`format_document` が変わらなくなるまで整形し直す）。空行の無い定義リストの説明に箇条書きが
+/// 続く原稿は、1 回目で説明の後ろに、2 回目で用語の後ろに空行が入っていた（箇条書きは説明の中に残る）。
+/// 数式の直後の数字の文字参照は、1 回目で `$x$2`、2 回目で `\$x\$2` になっていた（0.59 から 1 回目で
+/// 数式でなくなる。comrak の整形の挙動）
+#[test]
+fn 一度の整形で安定しない原稿も_fmt_の結果は冪等() {
+    for body in ["料金\n: 基本料金\n  - 月額\n  - 年額\n", "$x$&#50;\n"] {
+        let src = format!("---\ntitle: t\n---\n\n# t\n\n{body}");
+        let once = format_str(&src);
+        assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
+    }
+    let out = format_str("# t\n\n料金\n: 基本料金\n  - 月額\n  - 年額\n");
+    assert!(out.contains("料金\n\n: 基本料金\n"), "out:\n{out}");
+    assert!(
+        out.contains("\n  - 月額\n  - 年額\n"),
+        "箇条書きは説明の中に残る:\n{out}"
+    );
+}
+
 #[test]
 fn math_無効なら_dollar_はテキストのまま() {
     let opts = MarkdownOptions {

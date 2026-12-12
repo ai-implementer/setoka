@@ -643,6 +643,7 @@ pub(crate) fn strip_frontmatter(source: &str, opts: &MarkdownOptions) -> String 
 /// 全文の整形結果（[`format_document`]）。frontmatter と、その後ろに続ける整形済みの部分を
 /// 分けて持つ。呼び出し側（`crate::format_document`）は LF にそろえた原稿を整形するので、
 /// frontmatter だけ原稿のバイト列へ戻してから結合する（改行コードも温存する。Phase 87）
+#[derive(PartialEq)]
 pub(crate) struct FormattedDocument {
     /// frontmatter の生テキスト（区切り行込み・末尾の空白を除く）。渡した原稿のまま
     pub frontmatter: Option<String>,
@@ -656,7 +657,39 @@ pub(crate) struct FormattedDocument {
 /// frontmatter は YAML を再シリアライズせず**生テキストをバイト温存**して
 /// 再結合する（コメント・キー順・クォートを壊さない）。
 /// 末尾改行は常に 1 個、frontmatter と本文の間は空行 1 つに正規化する
+///
+/// comrak の整形は 1 回で正規形にならないことがある（comrak 1.2 で、空行の無い定義リストの説明に箇条書きが
+/// 続く原稿・数式の直後の数字の文字参照など。PR #134 のレビュー指摘）。`setoka fmt` の直後の `fmt --check` が
+/// 差分を出さないよう、出力を整形し直して変わらなくなるまで繰り返す（上限 [`FORMAT_PASSES`] 回）
 pub(crate) fn format_document(
+    source: &str,
+    opts: &MarkdownOptions,
+) -> Result<FormattedDocument, CoreError> {
+    let mut doc = format_document_once(source, opts)?;
+    for _ in 1..FORMAT_PASSES {
+        let again = format_document_once(&doc.joined(), opts)?;
+        if again == doc {
+            break;
+        }
+        doc = again;
+    }
+    Ok(doc)
+}
+
+/// 整形を繰り返す上限の回数（[`format_document`]）。今わかっている原稿は 2 回で変わらなくなる
+const FORMAT_PASSES: usize = 4;
+
+impl FormattedDocument {
+    /// frontmatter と後ろの部分をつないだ全文（LF。整形し直すときの入力）
+    fn joined(&self) -> String {
+        match &self.frontmatter {
+            Some(raw) => format!("{raw}{}", self.rest),
+            None => self.rest.clone(),
+        }
+    }
+}
+
+fn format_document_once(
     source: &str,
     opts: &MarkdownOptions,
 ) -> Result<FormattedDocument, CoreError> {
