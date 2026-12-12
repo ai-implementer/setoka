@@ -229,6 +229,16 @@ fn 一度の整形で安定しない原稿も_fmt_の結果は冪等() {
     );
 }
 
+/// 整形を繰り返しても変わり続ける原稿は整形しない（原稿のまま返す。PR #134 の 3 回目のレビュー指摘）。
+/// 情報文字列の文字参照は 1 回の整形ごとに 1 段ずつ外れる（0.59 から）ので、重なった `&amp;amp;…` は上限の
+/// 回数では変わらなくならない。上限で止めた結果を書くと `fmt` の直後の `fmt --check` が差分を出していた
+#[test]
+fn 整形を繰り返しても変わり続ける原稿は原稿のまま返す() {
+    let src = "---\ntitle: t\n---\n\n# t\n\n\
+               ```rust title=\"A &amp;amp;amp;amp;amp; B\"\nfn main() {}\n```\n";
+    assert_eq!(format_str(src), src);
+}
+
 #[test]
 fn math_無効なら_dollar_はテキストのまま() {
     let opts = MarkdownOptions {

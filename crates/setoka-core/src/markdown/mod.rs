@@ -660,23 +660,27 @@ pub(crate) struct FormattedDocument {
 ///
 /// comrak の整形は 1 回で正規形にならないことがある（comrak 1.2 で、空行の無い定義リストの説明に箇条書きが
 /// 続く原稿・数式の直後の数字の文字参照など。PR #134 のレビュー指摘）。`setoka fmt` の直後の `fmt --check` が
-/// 差分を出さないよう、出力を整形し直して変わらなくなるまで繰り返す（上限 [`FORMAT_PASSES`] 回）
+/// 差分を出さないよう、出力を整形し直して変わらなくなるまで繰り返す（上限 [`FORMAT_PASSES`] 回）。上限までに
+/// 変わらなくならなければ `None` を返し、呼び出し側は原稿をそのまま使う（整形のたびに変わり続ける原稿を
+/// 書き戻すと、`fmt` の直後の `fmt --check` が差分を出す。PR #134 の 3 回目のレビュー指摘）
 pub(crate) fn format_document(
     source: &str,
     opts: &MarkdownOptions,
-) -> Result<FormattedDocument, CoreError> {
+) -> Result<Option<FormattedDocument>, CoreError> {
     let mut doc = format_document_once(source, opts)?;
     for _ in 1..FORMAT_PASSES {
         let again = format_document_once(&doc.joined(), opts)?;
         if again == doc {
-            break;
+            return Ok(Some(doc));
         }
         doc = again;
     }
-    Ok(doc)
+    Ok(None)
 }
 
-/// 整形を繰り返す上限の回数（[`format_document`]）。今わかっている原稿は 2 回で変わらなくなる
+/// 整形を繰り返す上限の回数（[`format_document`]）。今わかっている原稿（定義リスト・数式の直後の文字参照）は
+/// 2 回で変わらなくなる。情報文字列の `&amp;amp;…` は 1 回ごとに文字参照を 1 段ずつ外すので、段の数だけ変わり続ける
+/// （0.59 から。上限を超えたら整形しない）
 const FORMAT_PASSES: usize = 4;
 
 impl FormattedDocument {
@@ -1059,12 +1063,12 @@ mod tests {
         let source = "# 見出し\n\n```rust title=\"src/main.rs\" {2,4-6} showLineNumbers\nfn main() {}\n```\n";
         let opts = MarkdownOptions::default();
         // frontmatter の無い原稿なので、整形結果は `rest` だけ
-        let once = format_document(source, &opts).unwrap().rest;
+        let once = format_document(source, &opts).unwrap().unwrap().rest;
         assert!(
             once.contains("```rust title=\"src/main.rs\" {2,4-6} showLineNumbers\n"),
             "情報文字列が逐語温存される:\n{once}"
         );
-        let twice = format_document(&once, &opts).unwrap().rest;
+        let twice = format_document(&once, &opts).unwrap().unwrap().rest;
         assert_eq!(once, twice, "冪等");
     }
 }
