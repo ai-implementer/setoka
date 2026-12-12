@@ -126,7 +126,11 @@ impl WatchIgnore {
         // 準備していないとき（`is_ignored` を直接呼ぶとき）は、書いた形どうしで比べる
         let excluded = if self.prepared {
             let real = resolve(path);
+            // 除外先は、監視を始めたときに解決した形と、今の状態で解決し直した形の両方で比べる
+            // （監視中に除外先がリンクとして作られる・付け替えられることがある。PR #131 の
+            // 7 回目の指摘。setoka が渡す除外先は 2 つなので、照合ごとに解決し直しても軽い）
             self.real_dirs.iter().any(|dir| real.starts_with(dir))
+                || self.dirs.iter().any(|dir| real.starts_with(resolve(dir)))
         } else {
             self.dirs.iter().any(|dir| path.starts_with(dir))
         };
@@ -194,7 +198,9 @@ impl WatchIgnore {
 /// 解決したパス（既にある部分までを `canonicalize` し、まだ無い部分を字句的につなぐ）どうしで行う。
 /// notify 9 はイベントのパスを登録した形のまま返すので、書いた形どうしで比べると、相対のルート・
 /// `..` やシンボリックリンクを経由したルート・入れ子のルート・リンクの除外先で、除外先（出力
-/// ディレクトリ）の変更を除けなかったり、除外先の外の原稿まで除いたりする（PR #131 のレビュー指摘 6 回）
+/// ディレクトリ）の変更を除けなかったり、除外先の外の原稿まで除いたりする（PR #131 のレビュー指摘 6 回）。
+/// 除外先は、監視を始めたときの形に加えて、照合のたびに今の状態でも解決し直す（監視中にリンクとして作られる
+/// ことがある。7 回目の指摘）
 pub fn watch(
     paths: &[PathBuf],
     mut ignore: WatchIgnore,
@@ -791,6 +797,29 @@ mod tests {
         assert!(ignore.is_ignored(&project.join("content").join("out-link").join("index.html")));
         // 原稿は除外しない
         assert!(!ignore.is_ignored(&project.join("content").join("a.md")));
+    }
+
+    /// 監視を始めた後に除外先がリンクとして作られても、リンクを経由した変更を除外する（PR #131 の
+    /// 7 回目の指摘。除外先を始めたときに解決した形だけで比べると、`dist` がまだ無かったときの
+    /// `project/dist` のままで、リンク先 `external/output` に解決した変更に当たらなかった）
+    #[cfg(unix)]
+    #[test]
+    fn 監視中に除外先のリンクが作られても除外する() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        let output = base.join("external").join("output");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&output).unwrap();
+
+        // dist がまだ無いうちに準備する
+        let mut ignore = WatchIgnore::new(vec![project.join("dist")]);
+        ignore.prepare(std::slice::from_ref(&project)).unwrap();
+        // 後から dist を外の出力先へのリンクとして作る
+        std::os::unix::fs::symlink(&output, project.join("dist")).unwrap();
+        std::fs::write(output.join("index.html"), "x").unwrap();
+        assert!(ignore.is_ignored(&project.join("dist").join("index.html")));
+        assert!(!ignore.is_ignored(&project.join("a.md")));
     }
 
     #[test]
