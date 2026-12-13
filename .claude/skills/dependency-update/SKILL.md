@@ -39,6 +39,7 @@ PR のブランチを取ってきて、落ちた検査ごとに直してから�
 | --- | --- | --- |
 | insta スナップショットの差分 | comrak・syntect・two-face 等で本文 HTML・ハイライトが変わった | 差分を目視 → `INSTA_UPDATE=always cargo test -p <crate>` → `git diff` で確認。本文 HTML が変わるなら `setoka-core/src/cache.rs` の `CACHE_FORMAT_VERSION` を上げる |
 | setoka-cli の `キャッシュの中身が変わったら版を上げる` | 依存の更新で、試験用のプロジェクトのキャッシュの中身（本文 HTML・メタ・検索 tf・llms）が変わった（スナップショットに差分が出ない依存でも当たる） | `CACHE_FORMAT_VERSION` を上げ、隣の `CACHE_FINGERPRINT` をテストが出す (新しい版, 指紋) に書き直す（v0.20 Phase 93。以前は上げ忘れを CI で検出できなかった） |
+| （テストが通っても）Unicode のデータを持つ crate が上がった（finl_unicode・unicode-segmentation・unicode-normalization・regex-syntax など） | 新しく割り当てられた文字の扱いが変わる（finl_unicode は comrak の見出しの id、unicode-segmentation と unicode-normalization は分かち書き、regex-syntax はハイライト）。試験用のプロジェクトに無い文字ではテストが落ちない | Unicode の版が上がっていれば `CACHE_FORMAT_VERSION` を上げる。試験用のプロジェクトには Unicode 18 の文字（U+1B123）の見出しを入れてある（v0.23.0 の前の `cargo update`。PR #148 のレビュー指摘） |
 | `third-party-licenses.sh check`: two-face の版 | two-face を上げた | `licenses/README.md` の手順で two-face の一覧を作り直し、スクリプトの `TWO_FACE_VERSION` を更新 |
 | `third-party-licenses.sh check`: 検索 wasm の通知が今の依存と合わない・`search wasm inputs`（`build-search-wasm.sh --check`）が落ちた | 検索 wasm に入る crate（serde_json・fst・vaporetto 等）の版が Cargo.lock で変わった・増えた・外れた | `scripts/build-search-wasm.sh` で wasm と通知を作り直す（vendor-update スキル。wasm-bindgen-cli・binaryen・cargo-about が要る）。`setoka build` → `setoka search` で整合を確かめる。vaporetto の更新はトークナイザが変わるので特に必須 |
 | deps.yml の `licenses-notice` | `licenses/about.toml` の clarify の checksum が合わない・crate の本文が無く雛形に戻った | `licenses/README.md`「雛形に戻る crate の扱い」 |

@@ -26,11 +26,13 @@
 ## 現在の成果物
 
 - 生成日: 2026-12-13（wasm-bindgen 0.2.130 / binaryen version_131 / wasm-opt -Oz / rustc 1.100.1。
-  開発コンテナ（Linux aarch64）で生成）。v0.23 Phase 114: vaporetto 0.6 → 0.7（モデルの形式が postcard に変わる）・
-  wasm-bindgen 0.2.126 → 0.2.130・serde 1.0.230・mikan 0.4.0（旧形式のモデルの見分けと `make_excerpt` の整理）。
-  wasm は 2,354 バイト減った（531,771 → 529,417）。`search.js` は wasm-bindgen の版で変わり、`search-client.js` は
-  前回とバイト同一。wasm に絶対パスは入っていない
+  開発コンテナ（Linux aarch64）で生成）。v0.23.0 の前の `cargo update`（範囲内の 87 crate）に追随。wasm に入る crate では
+  hashbrown・bumpalo・unicode-segmentation 1.14.0 などが上がり、tinyvec_macros などが外れた。mikan・mikan-wasm のソースは
+  前回と同一。wasm は 11,002 バイト減った（529,417 → 518,415）。`search.js` と `search-client.js` は前回とバイト同一。
+  分かち書き（docs の索引と `setoka search` の結果）は前回と同じ。wasm に絶対パスは入っていない
 - 以前の生成（新しい順。2026-12-09 までは wasm-bindgen 0.2.126。binaryen の版はどれも同じ）
+  - 2026-12-13（rustc 1.100.1。v0.23 Phase 114）: vaporetto 0.6 → 0.7・wasm-bindgen 0.2.126 → 0.2.130・serde 1.0.230・
+    mikan 0.4.0。wasm は 2,354 バイト減った（531,771 → 529,417）。`search.js` は wasm-bindgen の版で変わった
   - 2026-12-09（rustc 1.100.0）: serde_json 1.0.154 → 1.0.157 に追随（RUSTSEC-2026-0649・0650・0659 の修正）。
     wasm は 1,387 バイト増えた
   - 2026-12-01（rustc 1.100.0）: dependabot の cargo の組（#120）で、wasm-bindgen のマクロが使う syn が

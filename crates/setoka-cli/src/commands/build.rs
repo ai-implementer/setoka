@@ -1597,6 +1597,13 @@ Table: 値の表 {#tbl:values}
 [ガイド](guide/index.md)・[図の節](guide/index.md#図)・[外部](https://example.com/)・[検索](/search/?q=https://x)
 
 ![画像](img/a.png)
+
+## 新しい文字𛄣
+
+見出しの id に残す文字は Unicode のデータ（comrak の Anchorizer が使う finl_unicode）で決まる。U+1B123 は
+Unicode 18 で割り当てられた文字で、finl_unicode 1.5（Unicode 18）から id に残る（v37。PR #148 のレビュー指摘）。
+
+## 新しい文字
 "#,
         ),
         (
