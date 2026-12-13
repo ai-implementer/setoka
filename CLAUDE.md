@@ -445,6 +445,9 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   新しい項目を読まず、倍率が掛からないだけで済む
 - **mikan を変えたら検索 wasm を作り直す**（CI の `search wasm inputs` が `wasm-inputs.sha256` と
   照合して落とす。mikan の版を上げただけでも落ちる = wasm のバイトも通知も変わるので作り直す）
+- **`search.dictionary` のモデルの形式は、索引の組み立ての最初に必ず確かめる**（setoka-index の `builder.rs` が
+  `Tokenizer::check_zstd_model_bytes` を呼ぶ。v0.23 Phase 114）。索引のキャッシュがすべて当たるとトークナイザを作らないので、
+  確かめないと読めない形式（vaporetto 0.6 以前）のモデルを dist へ写し、ブラウザの検索だけが止まる
 
 ### テーマ（JS / CSS / テンプレート / 埋め込み）
 
@@ -546,9 +549,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   `kunenbo::write_if_changed`（`setoka_core::output` からは再エクスポートしない）を直に呼ぶと CI の clippy が落ちる。許しているのは kunenbo（crate 全体）・
   `rewrite_source` と一時ファイルの作成・`setoka new` の雛形の書き出し（関数に `#[expect(…, reason)]`）・テストのコード
   （crate のルートの `cfg_attr(test, …)` と結合テストのファイルの先頭）だけ。**新しい書き込みのために allow を足さない**。
-  mikan は当面 crate の `clippy.toml` で縛りを外している（mikan はファイルへ書かず、src が検索 wasm の入力のハッシュに
-  入っているため、テストのための属性でも wasm の作り直しが要る）。**次に検索 wasm を作り直すときに、mikan の `lib.rs` に
-  `cfg_attr(test, …)` を足してこのファイルを消す**（ROADMAP「その他の候補」。mikan の publish より前に）
+  mikan も v0.23 Phase 114 から縛りに入っている（それまでは crate の `clippy.toml` で外していた）
 
 ### fmt と診断
 

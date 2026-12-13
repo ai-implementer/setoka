@@ -134,6 +134,26 @@ fn content_hash_は内容が変わると変化する() {
     );
 }
 
+/// v0.23 より前の setoka が作った dist（vaporetto 0.6 以前の形式のモデル）を `setoka search` で読むと、モデルの変換ではなく
+/// 作り直しを案内する（v0.23 Phase 114。`search.dictionary` の旧形式は変換を案内するが、dist の場合は作り直せば直る）
+#[test]
+fn 旧形式のモデルの_dist_は作り直しを案内する() {
+    let (_content, dist) = build_fixture();
+    // 先頭に旧形式の印（`VaporettoTokenizer 0.5.0`）を持つモデル（zstd の raw ブロック 1 つ）に替える
+    let head = b"VaporettoTokenizer 0.5.0\n\x00\x01\x02";
+    let mut legacy = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x00];
+    legacy.extend_from_slice(&((u32::try_from(head.len()).unwrap() << 3) | 1).to_le_bytes()[..3]);
+    legacy.extend_from_slice(head);
+    fs::write(dist.path().join("_search/model.zst"), legacy).unwrap();
+
+    let err = search_dist(dist.path(), "検索", 10).unwrap_err();
+    assert!(
+        matches!(err, setoka_index::IndexError::StaleIndexModel(_)),
+        "{err}"
+    );
+    assert!(err.to_string().contains("setoka build"), "{err}");
+}
+
 #[test]
 fn 日本語クエリでランク付き結果が返る() {
     let (_content, dist) = build_fixture();

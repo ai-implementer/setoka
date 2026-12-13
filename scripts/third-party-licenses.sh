@@ -235,8 +235,8 @@ model_section() {
   echo "$RULE"
   echo "分かち書きモデル（_search/model.zst）"
   echo
-  echo "vaporetto の学習済みモデル bccwj-suw_c1.0（https://github.com/daac-tools/vaporetto-models"
-  echo "の v0.5.0）。ライセンスは MIT OR Apache-2.0 で、配布元のアーカイブに同梱の本文を以下に載せる。"
+  echo "vaporetto の学習済みモデル bccwj-suw_c1.0（https://github.com/daac-tools/vaporetto"
+  echo "の v0.7.0 のリリースに添付）。ライセンスは MIT OR Apache-2.0 で、配布元のアーカイブに同梱の本文を以下に載せる。"
   echo "$RULE"
   echo
   echo "--- LICENSE-MIT ---"

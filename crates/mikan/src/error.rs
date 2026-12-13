@@ -15,6 +15,13 @@ pub enum FormatError {
     #[error("トークナイザモデルの読み込みに失敗しました: {0}")]
     Model(String),
 
+    /// vaporetto 0.6 以前（bincode）の形式のモデル。mikan 0.4 は vaporetto 0.7 を使い、モデルの形式が変わったので
+    /// 読めない（vaporetto の `convert_bincode_model` で変換できる）
+    #[error(
+        "vaporetto 0.6 以前の形式のモデルです。vaporetto 0.7 からモデルの形式が変わったので読めません（vaporetto の convert_bincode_model で変換できます）"
+    )]
+    LegacyModel,
+
     #[error("シャードの magic が不正です（インデックスが壊れています）")]
     BadMagic,
 

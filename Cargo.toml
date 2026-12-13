@@ -64,8 +64,8 @@ saphyr-parser = "0.4.1"
 # term 辞書＋タイポトレランス（Levenshtein オートマトン）。純 Rust・wasm 可
 fst = { version = "0.4", features = ["levenshtein"] }
 # 日本語分かち書き（点予測）。純 Rust・wasm 可。モデルは assets に vendor
-vaporetto = "0.6"
-vaporetto_rules = "0.6"
+vaporetto = "0.7"
+vaporetto_rules = "0.7"
 # モデル（.zst）の伸長。純 Rust・wasm 可
 # 0.9.1 以上（RUSTSEC-2026-0344。0.9.0 以前は小さな入力で伸長後の大きさを確かめずにメモリを使い果たす）
 ruzstd = "0.9.1"
@@ -78,7 +78,7 @@ roxmltree = "0.21"
 # wasm-bindgen-cli と完全同一バージョンが必須のため = でピン（scripts/build-search-wasm.sh が照合）
 # 文字単位の Levenshtein DFA（日本語タイポトレランス用。fst 標準はバイト距離）
 levenshtein_automata = { version = "0.2", features = ["fst_automaton"] }
-wasm-bindgen = "=0.2.126"
+wasm-bindgen = "=0.2.130"
 thiserror = "2"
 anyhow = "1"
 tracing = "0.1"

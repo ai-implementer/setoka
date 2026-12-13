@@ -15,6 +15,9 @@ scripts/build-search-wasm.sh
 
 - 前提ツール: wasm32 target（`rustup target add wasm32-unknown-unknown`）、wasm-bindgen-cli、binaryen（wasm-opt）、cargo-about（版は `scripts/third-party-licenses.sh` の `ABOUT_VERSION`。`--features cli` で入れる）。
 - 開発コンテナでも作れる（Dockerfile には焼いていないので、使うときに入れる。コンテナを作り直すと消える）。
+  `cargo binstall wasm-bindgen-cli@<版>` で入れる場合、0.2.130 の glibc 向けの配布物は glibc 2.38 を要り、開発コンテナ
+  （bookworm）では動かない（`GLIBC_2.38 not found`）。`--targets aarch64-unknown-linux-musl` を付けて musl 向けを入れる
+  （v0.23 Phase 114 で踏んだ。0.2.126 は glibc 向けで動いていた）。
   binaryen は前回と同じ版（`crates/setoka-index/assets/search/README.md` に記録）を公式リリースから取る。
   apt の binaryen は古い（bookworm は version_108）ので使わない:
   ```bash
@@ -76,7 +79,8 @@ scripts/vendor-katex.sh
 scripts/vendor-vaporetto-model.sh
 ```
 
-- 現行: bccwj-suw_c1.0（圧縮 372KB、MIT OR Apache-2.0）。ライセンスが再配布可能なものだけを使う。
+- 現行: bccwj-suw_c1.0（圧縮 364KB、MIT OR Apache-2.0）。取得元は vaporetto 本体の v0.7.0 のリリース（vaporetto 0.7 から
+  モデルの形式が変わり、vaporetto-models の 0.6 以前の形式は読めない。v0.23 Phase 114）。ライセンスが再配布可能なものだけを使う。
 - アーカイブ同梱の `LICENSE-MIT` / `LICENSE-APACHE` もモデルの隣に保存する（mikan の crate と
   dist の `_search/THIRD-PARTY-LICENSES.txt` が使う）。モデルを替えたら `scripts/third-party-licenses.sh wasm` も流す。
 - **モデルのバイト列が変わると索引（index 時）と検索（query 時）の整合が崩れる**。更新後は必ずサイトを再ビルドし、`setoka search`（誤字クエリ込み）で確認する。ブラウザは初回検索時にモデルを遅延ダウンロードする設計。

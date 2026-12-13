@@ -244,12 +244,19 @@ glob 評価が想定外になるため）。
 | `page` | string / `""` | [検索結果ページ](../guide/search.md#検索結果ページ)の route。**空なら生成しない**（既存の `content/search.md` 等と衝突しないための既定）。`glossary.page` と同じく `..` 等を含む値と `"/"` は設定エラー |
 | `page_title` | string / `"検索"` | 検索結果ページのタイトル |
 | `page_size` | integer / `10` | 検索結果ページで 1 回に表示する件数（「さらに表示」で追加） |
-| `dictionary` | string / なし | 分かち書きのモデルの差し替え（vaporetto のモデル形式。プロジェクト相対パス） |
+| `dictionary` | string / なし | 分かち書きのモデルの差し替え（vaporetto 0.7 の形式の `.model.zst`。プロジェクト相対パス。下の注意） |
 | `typo_tolerance.enabled` | bool / `true` | 誤字に寛容な検索（1 文字違いの語にもヒットする） |
 | `typo_tolerance.max_edits` | integer / `1` | 許容する誤字の文字数（編集距離） |
 | `shard.max_terms_per_shard` | integer / `16384` | 検索用ファイルを分ける単位（1 ファイルに入れる語の数） |
 | `synonyms` | string\[\]\[\] / `[]` | 同義語グループ（クエリ拡張。`lint.terms` と合成） |
 | `index_code` | bool / `false` | フェンスコードブロックを検索対象に含める |
+
+> [!NOTE]
+> `dictionary` のモデルは vaporetto 0.7 の形式です（v0.23 から。同梱のモデルも同じ）。v0.22 までの形式
+> （vaporetto 0.6 以前）のモデルを指定していると、ビルドが `search.dictionary` とファイル名を示すエラーで止まります。
+> vaporetto のリポジトリの変換の道具で 0.7 の形式に変換するか
+> （`cargo run --release -p convert_bincode_model -- --model-in 古いモデル --model-out 新しいモデル`）、
+> vaporetto 0.7.0 のリリースに添付されたモデルに替えてください。
 
 ## llms
 

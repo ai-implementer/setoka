@@ -18,6 +18,10 @@
 //!
 //! wasm バイナリを軽く保つため、この crate は依存を必要最小限に保つこと。
 
+// テストのコードは書き込みの口の縛り（ワークスペースの clippy.toml。v0.22 Phase 106）の対象外。mikan はファイルへ
+// 書かないので、テスト以外で縛りに当たることは無い（v0.23 Phase 114 まで crate の clippy.toml で縛りを外していた）
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 mod builder;
 mod engine;
 mod error;

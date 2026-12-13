@@ -93,9 +93,11 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     ように渡していない変数（`breadcrumbs` など）を使ったときに気付きにくくなる。PR #142 のレビュー指摘）。docs の
     「互換性と更新」の「約束しないもの」に、テンプレートの言語（minijinja）の版を足した
   - mermaid 12 の必要なブラウザ（Safari 17.4 以降）と、`mermaid.min.js` の大きさ（通常版なら gzip 後で約 500 kB 増える）
-  - 検索のモデルの形式が変わるので、読者のブラウザに古い検索 wasm が残っていると、HTTP のキャッシュが切れるまで
-    検索が止まる。`search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、0.7 の形式に変換するか差し替えるまで
-    ビルドが失敗する
+  - 検索（114。vaporetto 0.7）: モデルの形式が変わる（分かち書きは変わらない）。読者のブラウザに古い検索 wasm と新しい
+    モデルの組が残ると、HTTP のキャッシュが切れるまで検索が止まる（古い wasm と古いモデルの組なら動く。対策は入れない）。
+    `search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、ビルドが `search.dictionary` とファイル名と変換の手順を
+    示すエラーで止まる（vaporetto の `convert_bincode_model` で変換するか、vaporetto 0.7.0 のリリースのモデルに替える。docs の
+    「設定」の search）。mikan 0.4.0 はモデルの形式が変わる（mikan に自分でモデルを渡している利用者は 0.7 の形式に替える）
   - `CACHE_FORMAT_VERSION` を上げたら、最初のビルドが全ページを作り直す
   - frontmatter と API 仕様の YAML の読み方（113。saphyr 0.4）: 今までエラーだった `:` の後のタブ（値の前）・フローの値の
     末尾の `-`・フローの明示のキーの後のタブが読めるようになる。ブロックスカラーの値の型のエラーの位置が `|` / `>` を指す。
@@ -528,6 +530,45 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   検索が止まる / `search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、0.7 の形式に変換するか差し替えるまで
   ビルドが失敗する / mikan 0.4.0 はモデルの形式が変わる（mikan に自分でモデルを渡している利用者は 0.7 の形式に替える）
 - 工数: 中
+- 調べた結果（12-13）
+  - 0.7 の形式の `bccwj-suw_c1.0` は vaporetto 本体の v0.7.0 のリリースに添付されている（上流が vaporetto-models v0.5.0 の同じ
+    モデルを `convert_bincode_model` で変換したもの。ライセンスは同じ MIT OR Apache-2.0 で、ライセンス文もバイト単位で同じ）。
+    モデルの保存形式は bincode から postcard に変わり、先頭の印が `VaporettoTokenizer 0.5.0` から `0.7.0` になった
+  - 分かち書きは変わらない: main（6f87a8e）と比べ、docs の索引のシャード・`terms.fst` が同じで、`setoka search` の 15 語
+    （誤字を含む）の結果も同じ。キャッシュの指紋も変わらないので `CACHE_FORMAT_VERSION` は上げない（モデルの SHA-256 が
+    環境のキーに入っているので、検索のキャッシュは自動で作り直される）
+  - vaporetto 0.7・wasm-bindgen 0.2.130 で mikan のコードは変えずにコンパイルできた
+- 決定（12-13。応答が無かったので推奨案で**仮決め**）
+  - モデルの取得元は vaporetto 本体の v0.7.0 のリリース
+  - 分かち書きが変わったときの扱いは決めなくてよくなった（変わらない）
+  - 古い検索 wasm が残る読者への対策は入れない（wasm とモデルは同じ固定の URL の扱いで、たいてい一緒にキャッシュが切れる。
+    GitHub Pages は 10 分）。リリースノートの非互換と注意で案内する
+  - `search.dictionary` の旧形式のモデルは、設定のキー・ファイル名・変換の手順を示すエラーにする
+- やったこと
+  - Cargo.toml: vaporetto・vaporetto_rules 0.7、wasm-bindgen =0.2.130（wasm-bindgen-cli も 0.2.130）。検索 wasm に入る serde・
+    serde_derive 1.0.230 と sha2 0.11.3 も上げた（dependabot の #137・#141 の分）。`cargo update` は全体には掛けず、この 3 組に
+    絞った。依存の crate は postcard・cobs・embedded-io が増え、bincode・unty・virtue などが抜け、daachorse が 1 から 5 になる
+  - `scripts/vendor-vaporetto-model.sh` の取得元を vaporetto 本体のリリースに替え、モデルを差し替えた（`crates/mikan/assets/model/`
+    の README に記録）。`dependabot.yml` の vaporetto の ignore を外した
+  - mikan: `lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足して `crates/mikan/clippy.toml` を消した
+    （ワークスペースの書き込みの口の縛りに入る）。`make_excerpt` から窓を選ぶ処理を `choose_window_start` に出し、総当たりの
+    参照実装と 5,000 通りの入力で比べるテストを書いた（同数のときの選び方を変えると落ちる）。旧形式のモデルを見分けて
+    `FormatError::LegacyModel` を返し、形式だけを確かめる `Tokenizer::check_zstd_model_bytes` を足した。版は 0.4.0
+  - setoka-index: `search.dictionary` のモデルの形式を索引の組み立ての最初に必ず確かめる（キャッシュがすべて当たるとトークナイザを
+    作らないので、確かめないと読めないモデルを dist へ写していた）。旧形式は `search.dictionary`・ファイル名・変換の手順を示す
+    エラー、ほかの読めないモデルは設定のキーとファイル名を示すエラー（どちらも終了コード 2）。v0.22 の setoka で作った索引の
+    キャッシュが当たる場合に、確かめないと旧形式のモデルを dist へ写すことを手で確かめた。`setoka search` で v0.22 までの dist
+    （旧形式のモデル）を読んだときは、モデルの変換ではなく `setoka build` での作り直しを案内する
+  - 検索 wasm と第三者のライセンスの通知を作り直した（`scripts/build-search-wasm.sh`）
+  - docs「設定」の `search.dictionary` に形式と変換の手順を書いた。CLAUDE.md・mikan の README・publish-crate と
+    vendor-update スキル・`third-party-licenses.sh` の記述を直した
+  - テスト: 窓の選び方の参照実装との比較・旧形式のモデルの見分け（mikan）・`search.dictionary` の 0.7 の形式で通り旧形式で
+    エラーになること（setoka-cli）・旧形式のモデルの dist で作り直しを案内すること（setoka-index）。テスト 1,256 件（4 件増）
+  - 確認: `build-search-wasm.sh --check`・`third-party-licenses.sh check`・`cargo deny check`・wasm32 の check が通る。ブラウザの
+    テスト 8 本が新しい wasm とモデルで通る（検索を含む）。main（6f87a8e）と今の setoka で同じ原稿をビルドし、docs と雛形の
+    サイトの dist の差分は `_search/` の `manifest.json`・`model.zst`・`search.js`・`search_bg.wasm`・`THIRD-PARTY-LICENSES.txt`
+    だけ（HTML・索引のシャード・`terms.fst`・fragment は同じ）。mikan の fuzz の lockfile は git の管理外なので CI が解き直す
+    （開発コンテナには C++ のコンパイラが無く、fuzz のビルドはここでは確かめていない）
 
 ### 115 図と数式 ⬜
 
@@ -612,7 +653,7 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
   分かった）— 今は別ファイルへの `$ref` の読み込みとパースまでで、`#/components/schemas/Nope` のように指す先が無い
   参照や循環は、描画で注記になるだけで check は何も言わない。足すと check の出力が増える（新しい診断）。参照ファイルの
   上限に読めなかったファイルも数えるか（今は読めたファイルだけ）も一緒に決める
-- **mikan も書き込みの口の縛りに入れる**（次に検索 wasm を作り直すとき = v0.23 Phase 114。v0.22 Phase 106 で決めた）— 今は
+- ~~**mikan も書き込みの口の縛りに入れる**~~ → v0.23 Phase 114（12-13。`lib.rs` に属性を足し、`crates/mikan/clippy.toml` を消した）（v0.22 Phase 106 で決めた）— 今は
   `crates/mikan/clippy.toml` でワークスペースの `clippy.toml` の縛り（R8）を外している。vaporetto 0.7 への更新か mikan の版上げで
   wasm を作り直すときに、mikan の `lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足して
   `crates/mikan/clippy.toml` を消す（src を変えるので wasm の作り直しと同じ PR にする）。mikan の publish より前に行う
@@ -639,7 +680,7 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
     GPL-3.0-or-later」。ELK を含まない tiny 版（`@mermaid-js/tiny`）は mindmap・architecture・KaTeX・
     遅延読み込みに対応しない。判断点は「12 の通常版 / tiny 版 / 11 のまま」と、見た目を tankan の SSR の図と
     そろえるか
-- **vaporetto 0.7 系への更新**（v0.23 Phase 114。vaporetto に依存しモデルを同梱しているのは公開している mikan なので、mikan の版も上がる） — 0.7.0（10-24）はモデルの形式が変わり、同梱のモデル
+- ~~**vaporetto 0.7 系への更新**~~ → v0.23 Phase 114（12-13。分かち書きは変わらなかった）（vaporetto に依存しモデルを同梱しているのは公開している mikan なので、mikan の版も上がる） — 0.7.0（10-24）はモデルの形式が変わり、同梱のモデル
   （vaporetto-models v0.5.0 の `bccwj-suw_c1.0`。0.6 の形式）を `model version mismatch` で読めない。
   モデルの差し替えと検索 wasm の作り直しが要るので、自動では上げず手動で行う（11-06。dependabot の
   #74・#75 を閉じ、`dependabot.yml` の ignore に足した）
@@ -737,7 +778,7 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
     （テスト以外の `fs::write` / `remove_dir_all` は実装そのものと雛形の 4 か所だけ）
   - 対処案: `clippy.toml` の `disallowed-methods` で禁じ、4 か所だけ許す（前例は `main.rs` の
     `print_stdout`）
-- ⬜ **R10 小さい整理**（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114。12-06 に setoka の側（build_once・resolve.rs・BuildCache::meta・collect_sections・drafts と force）と tankan（前置き行と SVG のルート要素）を片付けた。残りは `make_excerpt`（Phase 114））
+- ~~**R10 小さい整理**~~ → v0.22 Phase 101・v0.23 Phase 110・114（12-13 に `make_excerpt` を片付けて完了）（工数: 各小。run 関数のテストと `lint --fix` の収束のループは v0.22 Phase 101、残りは v0.23 Phase 110。mikan の `make_excerpt` は Phase 114。12-06 に setoka の側（build_once・resolve.rs・BuildCache::meta・collect_sections・drafts と force）と tankan（前置き行と SVG のルート要素）を片付けた。残りは `make_excerpt`（Phase 114））
   - `build_once` から、テストの無い同義語の合成と丸め（IndexParams の組み立て）を純関数で出す
   - cli の run 関数（check・lint・search・dev・llms）にテストが 0 件。`lint --fix` の収束ループを
     `fmt.rs` のように純関数に出してテストする

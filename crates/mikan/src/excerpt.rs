@@ -95,31 +95,7 @@ pub fn make_excerpt(text: &str, tokens: &[String], max_chars: usize) -> Vec<Exce
         }
     }
 
-    // 窓決定: 各一致の少し手前を開始候補とし、最も多くの一致範囲を覆う窓を選ぶ
-    // （複数語クエリで両語入りの窓が優先される）。merged はソート済み・非重複なので
-    // start / end とも単調増加し、窓内の範囲 [lo, hi) は two-pointer で O(R) に数えられる
-    // （コードブロック索引時は短い token が数千の一致を生むため O(R²) は不可）
-    let mut best_start = 0usize;
-    let mut best_covered = 0usize;
-    let mut lo = 0usize; // rs >= start を満たす最初の添字
-    let mut hi = 0usize; // re <= end を満たす範囲の個数（= 最初に re > end となる添字）
-    for &(s, _) in &merged {
-        let start = s.saturating_sub(max_chars / 4);
-        let start = start.min(chars.len().saturating_sub(max_chars));
-        let end = (start + max_chars).min(chars.len());
-        while lo < merged.len() && merged[lo].0 < start {
-            lo += 1;
-        }
-        while hi < merged.len() && merged[hi].1 <= end {
-            hi += 1;
-        }
-        let covered = hi.saturating_sub(lo);
-        if covered > best_covered {
-            best_covered = covered;
-            best_start = start;
-        }
-    }
-    let win_start = best_start;
+    let win_start = choose_window_start(&merged, chars.len(), max_chars);
     let win_end = (win_start + max_chars).min(chars.len());
 
     // 窓内の一致範囲で交互にセグメント化
@@ -170,9 +146,99 @@ pub fn make_excerpt(text: &str, tokens: &[String], max_chars: usize) -> Vec<Exce
     segments
 }
 
+/// 抜粋の窓の開始位置（元 char の添字）を決める。各一致の少し手前（`max_chars / 4` 前）を開始候補とし、
+/// 長さ `max_chars` の窓に収まる一致範囲がいちばん多い候補を選ぶ（同数なら先の候補。複数語のクエリで
+/// 両語入りの窓が優先される）。`merged` はソート済みで重ならない一致範囲（`[start, end)`）。
+///
+/// `merged` がソート済みで重ならないので、候補の開始と終わりはどちらも単調に増え、窓に収まる範囲
+/// `[lo, hi)` は 2 つの添字を進めるだけで O(R) で数えられる（コードブロックの索引では短い token が数千の
+/// 一致を生むので、O(R²) にしない）。同じ結果を総当たりで求める参照実装とテストで比べている
+fn choose_window_start(merged: &[(usize, usize)], len: usize, max_chars: usize) -> usize {
+    let mut best_start = 0usize;
+    let mut best_covered = 0usize;
+    let mut lo = 0usize; // rs >= start を満たす最初の添字
+    let mut hi = 0usize; // re <= end を満たす範囲の個数（= 最初に re > end となる添字）
+    for &(s, _) in merged {
+        let start = s.saturating_sub(max_chars / 4);
+        let start = start.min(len.saturating_sub(max_chars));
+        let end = (start + max_chars).min(len);
+        while lo < merged.len() && merged[lo].0 < start {
+            lo += 1;
+        }
+        while hi < merged.len() && merged[hi].1 <= end {
+            hi += 1;
+        }
+        let covered = hi.saturating_sub(lo);
+        if covered > best_covered {
+            best_covered = covered;
+            best_start = start;
+        }
+    }
+    best_start
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`choose_window_start`] の参照実装（候補ごとに全範囲を数える総当たり。O(R²)）
+    fn choose_window_start_reference(
+        merged: &[(usize, usize)],
+        len: usize,
+        max_chars: usize,
+    ) -> usize {
+        let mut best_start = 0usize;
+        let mut best_covered = 0usize;
+        for &(s, _) in merged {
+            let start = s
+                .saturating_sub(max_chars / 4)
+                .min(len.saturating_sub(max_chars));
+            let end = (start + max_chars).min(len);
+            let covered = merged
+                .iter()
+                .filter(|&&(rs, re)| rs >= start && re <= end)
+                .count();
+            if covered > best_covered {
+                best_covered = covered;
+                best_start = start;
+            }
+        }
+        best_start
+    }
+
+    /// 窓の選び方を総当たりの参照実装と比べる（10-12 レビューの R10。v0.23 Phase 114）。一致範囲は
+    /// `make_excerpt` のマージの後と同じく、ソート済みで重ならず隣り合わない（隣り合う範囲はマージされる）
+    #[test]
+    fn 窓の選び方は総当たりと同じ() {
+        // 決まった種の線形合同法（テストの入力を実行ごとに変えない）
+        let mut seed: u64 = 0x5e70_6a11_4b1d_0001;
+        let mut next = |bound: usize| -> usize {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as usize) % bound
+        };
+        for _ in 0..5_000 {
+            let len = 1 + next(300);
+            let max_chars = 1 + next(80);
+            let mut merged = Vec::new();
+            let mut pos = next(5);
+            loop {
+                let start = pos + next(12);
+                let end = start + 1 + next(8);
+                if end > len {
+                    break;
+                }
+                merged.push((start, end));
+                pos = end + 1;
+            }
+            assert_eq!(
+                choose_window_start(&merged, len, max_chars),
+                choose_window_start_reference(&merged, len, max_chars),
+                "len={len} max_chars={max_chars} merged={merged:?}"
+            );
+        }
+    }
 
     fn tokens(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

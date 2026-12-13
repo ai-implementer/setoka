@@ -996,6 +996,52 @@ mod tests {
         );
     }
 
+    /// `search.dictionary` のモデルの形式（v0.23 Phase 114 で vaporetto 0.7 に上げた）: 0.7 の形式なら通り、
+    /// 0.6 以前の形式なら設定のキー・ファイル・変換の手順を示すエラーになる。形式は索引の組み立ての最初に必ず
+    /// 確かめる（v0.22 の setoka で作った索引のキャッシュが当たるとトークナイザを作らないので、確かめないと読めない
+    /// 形式のモデルを dist へ写すことを手で確かめた。このテストは辞書のバイト列が変わるのでキャッシュは当たらない）
+    #[test]
+    fn search_dictionary_は_0_7_の形式のモデルだけを読む() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("content")).unwrap();
+        fs::write(root.join("content/index.md"), "# ホーム\n\n本文です。\n").unwrap();
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../mikan/assets/model/bccwj-suw_c1.0.model.zst");
+        let dictionary = root.join("dict.model.zst");
+        fs::copy(&model, &dictionary).unwrap();
+        let mut rc = resolved(root);
+        rc.config.search.dictionary = Some("dict.model.zst".to_string());
+        let mut session = BuildSession::new(&rc, false).unwrap();
+        build_once(
+            &rc,
+            LiveReloadMode::None,
+            &mut session,
+            BuildFlags::default(),
+        )
+        .unwrap();
+
+        // 先頭に旧形式の印（`VaporettoTokenizer 0.5.0`）を持つモデル（zstd の raw ブロック 1 つ）
+        let head = b"VaporettoTokenizer 0.5.0\n\x00\x01\x02";
+        let mut legacy = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x00];
+        legacy
+            .extend_from_slice(&((u32::try_from(head.len()).unwrap() << 3) | 1).to_le_bytes()[..3]);
+        legacy.extend_from_slice(head);
+        fs::write(&dictionary, legacy).unwrap();
+        let mut session = BuildSession::new(&rc, false).unwrap();
+        let err = build_once(
+            &rc,
+            LiveReloadMode::None,
+            &mut session,
+            BuildFlags::default(),
+        )
+        .unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("search.dictionary"), "{message}");
+        assert!(message.contains("dict.model.zst"), "{message}");
+        assert!(message.contains("convert_bincode_model"), "{message}");
+    }
+
     #[test]
     fn 監視除外は出力ディレクトリと_watch_ignore_の_glob() {
         let rc = resolved(Path::new("/proj"));

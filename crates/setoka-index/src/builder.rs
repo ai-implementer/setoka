@@ -155,8 +155,15 @@ pub fn build_search_index_with(
 
     // モデル読み込み（このバイト列をそのまま dist へコピーし、
     // ネイティブ / wasm の両側で同一バイトを使う＝トークナイザ整合の保証）
+    // `search.dictionary` のモデルは、形式をここで必ず確かめる（索引のキャッシュがすべて当たるとトークナイザを
+    // 作らないので、確かめないと読めない形式のモデルを dist へ写してしまう。v0.23 Phase 114）
     let model_bytes: Vec<u8> = match &params.dictionary {
-        Some(path) => fs::read(path).map_err(IndexError::io(path))?,
+        Some(path) => {
+            let bytes = fs::read(path).map_err(IndexError::io(path))?;
+            Tokenizer::check_zstd_model_bytes(&bytes)
+                .map_err(|e| IndexError::dictionary(path, e))?;
+            bytes
+        }
         None => mikan::builtin_model_zst().to_vec(),
     };
     // Tokenizer はキャッシュ miss が出たときだけ遅延構築する（zstd 展開が重い）。
@@ -193,10 +200,16 @@ pub fn build_search_index_with(
             (deps, hit)
         })
         .collect();
-    let tokenizer = match prepared.iter().any(|(_, hit)| hit.is_none()) {
-        true => Some(session.tokenizer(&model_bytes)?),
-        false => None,
-    };
+    let tokenizer =
+        match prepared.iter().any(|(_, hit)| hit.is_none()) {
+            true => Some(session.tokenizer(&model_bytes).map_err(|e| {
+                match (e, &params.dictionary) {
+                    (IndexError::Format(fe), Some(path)) => IndexError::dictionary(path, fe),
+                    (e, _) => e,
+                }
+            })?),
+            false => None,
+        };
     let sections_per_page: Vec<Vec<CachedSection>> = pages
         .par_iter()
         .zip(prepared)

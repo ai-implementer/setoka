@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # vaporetto の学習済みモデル（辞書なし SUW、MIT OR Apache-2.0）を
-# mikan の assets へ取得する。
+# mikan の assets へ取得する。vaporetto 0.7 からモデルの形式が変わり、0.7 の形式のモデルは vaporetto 本体の
+# リリースに添付されている（0.6 以前の vaporetto-models のモデルは読めない。v0.23 Phase 114）。
 # 更新するときは MODEL / VERSION と VAPORETTO_ARCHIVE_SHA256 を**セットで**
 # 書き換えて実行し、crates/mikan/assets/model/README.md の記録も更新すること。
 set -euo pipefail
 
-VERSION="${VAPORETTO_MODELS_VERSION:-v0.5.0}"
+VERSION="${VAPORETTO_VERSION:-v0.7.0}"
 MODEL="${VAPORETTO_MODEL:-bccwj-suw_c1.0}"
 # **展開する前**にアーカイブ自体を照合する（展開後の検証では、悪意ある
 # アーカイブの展開そのものを防げない）。トークナイザは index 時（ネイティブ）と
 # query 時（wasm）で同一モデルバイトを使う契約なので、取り違えは検索結果の
 # 不整合に直結する
-VAPORETTO_ARCHIVE_SHA256="${VAPORETTO_ARCHIVE_SHA256:-bf90e5c25bbb9db013c2f077fc08be5e8b68b3b8f6555cf936ee784cca0ec6aa}"
+VAPORETTO_ARCHIVE_SHA256="${VAPORETTO_ARCHIVE_SHA256:-aa2c8f5d8f0e45ef0f84b807b5a75774ab4d3c836a709947deb6aefd2298bb94}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_DIR="$ROOT/crates/mikan/assets/model"
 TMP="$(mktemp -d)"
@@ -20,7 +21,7 @@ TMP="$(mktemp -d)"
 STAGING="$DEST_DIR/${MODEL}.model.zst.new"
 trap 'rm -rf "$TMP" "$STAGING"' EXIT
 
-curl -fL "https://github.com/daac-tools/vaporetto-models/releases/download/${VERSION}/${MODEL}.tar.xz" \
+curl -fL "https://github.com/daac-tools/vaporetto/releases/download/${VERSION}/${MODEL}.tar.xz" \
   -o "$TMP/model.tar.xz"
 
 ACTUAL="$(shasum -a 256 "$TMP/model.tar.xz" | cut -d' ' -f1)"
