@@ -239,7 +239,7 @@ ROADMAP.md の「現在」の節をここの「各版の内訳」の先頭へ移
     上げ、検索 wasm を作り直した
   - `setoka fmt` は整形を変わらなくなるまで繰り返す（上限 4 回。変わり続ければ原稿のまま）。`search.dictionary` に旧形式の
     モデルを指定すると、変換の手順を示すエラーになる
-  - 汎用ライブラリの版を上げた — shikuwasa・amanatsu・jabara 0.2.0・mikan 0.4.0・tankan 0.2.3（crates.io への公開は非同期）
+  - 汎用ライブラリの版を上げた — shikuwasa・amanatsu・jabara 0.2.0・mikan 0.4.0・tankan 0.2.3（crates.io への公開は非同期。12-13 に公開した）
   - **非互換**: frontmatter と API 仕様の YAML の読み方（saphyr 0.4。今までエラーだった書き方が読める）/ 数式が有効なとき
     `setoka fmt` が地の文の `$` を `\$` に書き換える / comrak 1.x の仕様の変化（記号だけの見出しの id・同じ脚注の重複・
     `>[!NOTE]`・表の `\\|`・自動リンク・インライン数式の改行）/ Unicode 18 の文字を含む見出しの id / `theme/` で上書きした
