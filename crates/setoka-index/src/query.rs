@@ -77,7 +77,12 @@ pub fn search_dist_with_options(
     let model_path = search_dir.join(&manifest.tokenizer.model_file);
     let model = fs::read(&model_path).map_err(IndexError::io(&model_path))?;
 
-    let mut engine = SearchEngine::new(&manifest_bytes, terms_fst, &model)?;
+    // 古い setoka が作った dist（旧形式のモデル）は、モデルの変換ではなく作り直しを案内する（v0.23 Phase 114）
+    let mut engine =
+        SearchEngine::new(&manifest_bytes, terms_fst, &model).map_err(|e| match e {
+            mikan::FormatError::LegacyModel => IndexError::StaleIndexModel(search_dir.clone()),
+            e => IndexError::Format(e),
+        })?;
 
     // ブラウザの fetch と同じ 2 段取得をファイル読みで再現
     for shard_id in engine.needed_shards(query) {

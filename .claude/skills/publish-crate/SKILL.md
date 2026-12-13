@@ -11,7 +11,7 @@ description: 汎用ライブラリ（tankan / mikan / kabosu / shikuwasa / amana
 | crate | 役割 | 備考 |
 | --- | --- | --- |
 | tankan | Mermaid 互換 SSR | |
-| mikan | 検索エンジン | native / wasm で 1 実装共有。版を上げると検索 wasm も作り直す（CI の `search wasm inputs`）。**publish の前に `crates/mikan/clippy.toml` を消し、`lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足す**（v0.22 Phase 106 で当面ワークスペースの書き込みの口の縛りを外した。src を変えるので wasm の作り直しと同じ PR で行う。ROADMAP「その他の候補」） |
+| mikan | 検索エンジン | native / wasm で 1 実装共有。版を上げると検索 wasm も作り直す（CI の `search wasm inputs`）。0.4.0 から vaporetto 0.7 で、0.6 以前の形式のモデルは `FormatError::LegacyModel`（v0.23 Phase 114。同じ Phase でワークスペースの書き込みの口の縛りにも入れた） |
 | kabosu | TOML パーサ（依存ゼロ・no_std + alloc） | **publish 前に fuzz を必ず一度回す** |
 | jabara | 静的サイトの開発サーバ（配信・ライブリロード・監視・Host / Origin の検査。v0.22 Phase 105 で setoka-server を改名） | serve のテストは TCP をバインドする（サンドボックスの外で動かす）。文言は日本語で setoka のコマンドや設定に触れない（setoka の案内は setoka-cli が足す）。`ServeOptions` は `#[non_exhaustive]` なので、項目を足しても破壊的変更にならない |
 | hebesu | 日本語の表記ゆれの検査（依存ゼロ。v0.22 Phase 104） | ルールの名前は setoka の診断の名前と同じ（setoka-core の lint.rs のテストが縛る）。文言は日本語。単独の CLI は v0.24 の候補 |

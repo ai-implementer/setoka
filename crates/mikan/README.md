@@ -33,6 +33,11 @@ index 時（ネイティブ）と query 時（wasm）で**同一トークナイ�
 モデル（`.model.zst`）はインデクサが `dist/_search/model.zst` へそのままコピーして
 両側で読む。
 
+モデルの形式: mikan 0.4 は vaporetto 0.7 を使う。vaporetto 0.6 以前の形式のモデル（mikan 0.3 まで同梱していた
+vaporetto-models v0.5.0 のもの）は読めず、`Tokenizer::from_zstd_model_bytes` が `FormatError::LegacyModel` を
+返す（形式だけを確かめるときは `Tokenizer::check_zstd_model_bytes`）。vaporetto の `convert_bincode_model` で
+0.7 の形式に変換するか、vaporetto 0.7.0 のリリースに添付されたモデルを使う。
+
 ## 使い方（書き側: インデックス構築）
 
 Markdown からのセクション抽出（tf・出現位置の計算）は呼び出し側の責務。
