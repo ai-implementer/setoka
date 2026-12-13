@@ -578,7 +578,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     PR のブランチで実行して 6 対象とも成功した（run 49064460803）。dependabot の #141 は 12-13 に閉じた
   - 残り: mikan 0.4.0 の publish（ユーザ）
 
-### 115 図と数式 ⬜
+### 115 図と数式 ✅
 
 **概要**: 同梱の mermaid を 12 系（11-28 の最新は 12.4.0）、KaTeX を 0.19 系（同じく 0.19.1）へ上げる。ブラウザの
 テスト（`tests/browser/`）と vendor の勧告の除外を見直す。図と数式の見た目が変わるので、ユーザがブラウザで確かめる。
@@ -621,7 +621,9 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - docs「図」の mermaid.min.js の大きさと必要なブラウザ、vendor の記録（`static/vendor/README.md`）、vendor-update スキルを直した
   - 確認: テスト 1,256 件・ブラウザのテスト 8 本（client 描画の Mermaid 9 つと KaTeX 3 つ）が通る。`vendor-advisories.sh`・
     `third-party-licenses.sh check` が通る
-  - 残り: ブラウザでの見た目の確認（ユーザ）
+  - PR #146 でマージした（12-13。e146c61。レビューの指摘 1 件 = 編集で外れた script の実行権限を戻した）。ブラウザでの見た目は、
+    PR #146 のレビュー（Chromium で図 9 つ・ダークモードの切り替え・KaTeX 3 つ・コンソールのエラーなし）とブラウザのテストで
+    確かめ、12-13 にユーザが ✅ にした
 
 ## 今後の候補
 
