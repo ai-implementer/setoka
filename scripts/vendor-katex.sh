@@ -8,11 +8,11 @@
 # 参照するが、モダンブラウザは woff2 しか取得しないため ≈500KB 削減できる）。
 set -euo pipefail
 
-KATEX_VERSION="${KATEX_VERSION:-0.18.11}"
+KATEX_VERSION="${KATEX_VERSION:-0.19.1}"
 # **展開する前**にアーカイブ自体を照合する。中身のファイル単位で検証しても、
 # 悪意あるアーカイブの展開そのものは防げない（パストラバーサル等）。
 # アーカイブが一致すれば中身は一意に決まるので、fonts 20 ファイルもこれで覆える
-KATEX_ARCHIVE_SHA256="${KATEX_ARCHIVE_SHA256:-a11d6ab44180c6e25a09108c6c391866d0600b49a61ef725368d567f4918ffc3}"
+KATEX_ARCHIVE_SHA256="${KATEX_ARCHIVE_SHA256:-24da5a599eb2fcede2e270b99a6ff48bca816beecc95feeb84e8cccbd1bb34fd}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/crates/setoka-theme/assets/static/vendor/katex"
 # 完成形は DEST の隣で組んでから差し替える（$TMPDIR は別ファイルシステムの
