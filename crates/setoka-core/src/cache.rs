@@ -97,7 +97,11 @@ use crate::urlpath::rel_to_slash;
 ///   定義の重複・`>[!NOTE]`・表の `\\|`・`_www.…_` の自動リンク・複数行のインライン数式の改行を空白に
 ///   変えない）と、llms の正規形（整形）の変化（数式が有効なときの `$` のエスケープ・説明の直前に空行の
 ///   無い定義リスト）
-pub const CACHE_FORMAT_VERSION: u32 = 36;
+/// - v37: v0.23.0 の前の `cargo update` で、Unicode のデータを持つ依存が Unicode 18 に上がった。comrak の Anchorizer が
+///   見出しの id に残す文字を決める finl_unicode 1.4.0 → 1.5.1 で、Unicode 18 で割り当てられた文字（U+1B123 など）が
+///   id に残るようになり、続く同じ名前の見出しの番号もずれる。ほかに unicode-segmentation 1.14.0（分かち書きの前処理）と
+///   regex-syntax 0.8.12（ハイライト）も上がった。試験用のプロジェクトに U+1B123 の見出しを足した（PR #148 のレビュー指摘）
+pub const CACHE_FORMAT_VERSION: u32 = 37;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -110,8 +114,8 @@ pub const CACHE_FORMAT_VERSION: u32 = 36;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    36,
-    "a4a386300ba8adcd19b803d9d9db21a2a53e98dbda2abb757ffc716f48325017",
+    37,
+    "c273f395ed963713f10921e187b4273bcd238c3e4273dc7bba36ab56a205c30d",
 );
 
 /// パス1（extract_meta）の結果
