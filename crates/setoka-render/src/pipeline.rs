@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use minijinja::context;
+use minijinja::value::Serde;
 use rayon::prelude::*;
 
 use setoka_config::ResolvedConfig;
@@ -296,7 +297,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
     // 機能が黙って消えた（10-12 レビューの R4）。ここに足せば両方に届く。テンプレートから見える
     // 変数名は変えない（利用者が上書きしたテンプレートを壊さない）
     let common_ctx = context! {
-        site => site_ctx,
+        site => Serde(&site_ctx),
         nav_collapse => cfg.nav.collapse,
         base_url => resolver.base(),
         asset_url => resolver.asset_url(),
@@ -395,7 +396,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
                 _ => &template,
             };
             let html = tpl.render(context! {
-                page => PageCtx::new(
+                page => Serde(PageCtx::new(
                     page,
                     &body,
                     &resolver,
@@ -404,10 +405,10 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
                     &toc_levels,
                     cfg.theme.reading_time.then_some(reading),
                 )
-                .with_page_md(page.emits_page_md(cfg.llms.page_md), page, &resolver),
-                nav => NavCtx::build(&params.site.nav, nav_trails.trail(&page.route), &resolver),
-                pager => nav_order.pager(&page.route, &resolver),
-                breadcrumbs => build_breadcrumbs(&nav_trails, &page.route, &resolver),
+                .with_page_md(page.emits_page_md(cfg.llms.page_md), page, &resolver)),
+                nav => Serde(NavCtx::build(&params.site.nav, nav_trails.trail(&page.route), &resolver)),
+                pager => Serde(nav_order.pager(&page.route, &resolver)),
+                breadcrumbs => Serde(build_breadcrumbs(&nav_trails, &page.route, &resolver)),
                 mermaid_enabled => mermaid_js_needed,
                 math_enabled => math_needed,
                 search_page_size => search_page_size,
@@ -445,9 +446,9 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
     for page in &params.site.pages {
         for alias_route in setoka_core::alias_routes(page) {
             let html = redirect_template.render(context! {
-                site => site_ctx,
+                site => Serde(&site_ctx),
                 target_url => resolver.page_url(&page.route),
-                target_title => page.title,
+                target_title => page.title.as_str(),
             })?;
             assets::write_output(
                 ctx.outputs,
@@ -473,7 +474,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
         },
         // route "404.html" はどのページ route とも一致しない = trail が空で
         // サイドバーはハイライトなし・全セクション閉じ（nav.collapse 時）
-        nav => NavCtx::build(&params.site.nav, &[], &resolver),
+        nav => Serde(NavCtx::build(&params.site.nav, &[], &resolver)),
         mermaid_enabled => false,
         math_enabled => false,
         ..common_ctx

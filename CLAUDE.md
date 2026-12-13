@@ -467,6 +467,9 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
     syntect.css と `css_vars_dark` は `css.rs` の `dark_two_ways` が 2 系統を出す
   - JS で配色を判定するときは「`data-theme` があればそれ、無ければ `matchMedia`」
     （`theme.js` / `mermaid-init.js`）
+- **テンプレートに渡す構造体は `minijinja::value::Serde` で包む**（minijinja 3 は `context!` が `Into<Value>` だけで変換し、
+  serde は feature `serde` と `Serde` の明示が要る。v0.23 Phase 112）。包み忘れるとコンパイルが止まる。テンプレートから
+  見える値の形は 2 系の serde の変換と同じ（docs と雛形のサイトの HTML がバイト単位で同じことを確かめた）
 - minijinja はデフォルトで属性中の `/` をエスケープするため、テンプレートの URL 値には
   **自前の `| url` フィルタ**（`setoka-render/src/templates.rs`）を通す
   - **`| url` は HTML 属性専用**（`&` を `&amp;` にする。生のままだと `&copy;` を
