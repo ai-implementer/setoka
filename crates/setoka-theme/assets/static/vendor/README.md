@@ -7,41 +7,47 @@
 
 ## mermaid.min.js
 
-- 取得元: <https://registry.npmjs.org/mermaid/-/mermaid-11.17.2.tgz>（npm tarball の
+- 取得元: <https://registry.npmjs.org/mermaid/-/mermaid-12.4.1.tgz>（npm tarball の
   `dist/mermaid.min.js`。2026-10-10 に CDN 直取りから切り替え。中身は同一）
-- ライセンス: MIT（mermaid-js/mermaid）。mermaid.min.js は 60 の npm パッケージ（55 種。
-  d3・dagre・cytoscape・DOMPurify 等。ISC・MIT・BSD-3-Clause・MPL-2.0 OR Apache-2.0）を
-  束ねており、そのライセンス文は `crates/setoka-theme/licenses/mermaid.txt`
+- ライセンス: MIT（mermaid-js/mermaid）。mermaid.min.js は 65 の npm パッケージ（60 種。
+  d3・dagre・elkjs・cytoscape・DOMPurify 等。ISC・MIT・Apache-2.0・BSD-3-Clause・MPL-2.0 OR Apache-2.0・
+  EPL-2.0 OR GPL-3.0-or-later）を束ねており、そのライセンス文は `crates/setoka-theme/licenses/mermaid.txt`。
+  各パッケージの行にソースの入手先（package.json の repository）を載せる（elkjs の EPL-2.0 がコンパイルした形で
+  配るときに求める。v0.23 Phase 115）
 - 更新手順: `scripts/vendor-mermaid.sh` の `MERMAID_VERSION` と `MERMAID_ARCHIVE_SHA256` を
   セットで書き換えてリポジトリルートで実行し、このファイルの記録も更新する
   （スクリプトがアーカイブの sha256 を展開前に検証して不一致なら失敗する。束ねたパッケージは
   tarball 同梱の source map の `sources` から取り出し、各パッケージの tarball を npm の
   integrity と照合してから LICENSE を読む。jq が要る）
-- 取得バージョン: 11.17.2（2026-10-08 取得。11.16.0 から更新し、11.16.1 で修正された
-  勧告 5 件に対応）
-- アーカイブ sha256: `6ad2f42c3fc26bbf9e45cbb6d11898972573ea52b33a5f4ff51952899f950ffd`
-- mermaid.min.js の sha256: `581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8`
+- 取得バージョン: 12.4.1（2026-12-13 取得。v0.23 Phase 115 で 11.17.2 から更新。12 はレイアウトの既定が ELK・
+  見た目の既定が新しいものに変わったので、テーマの `mermaid-init.js` が `layout: "dagre"`・`look: "classic"` と
+  flowchart・state の幅の設定で 11 の見た目を保つ。gzip 後で約 1.66 MB（11.17.2 は約 0.98 MB）。必要なブラウザは
+  Safari 17.4 以降。中に入っている DOMPurify 3.4.17 の勧告 2 件は `scripts/vendor-advisories.sh` で除外している）
+- アーカイブ sha256: `451500a73f3f24f6c973ba489dd12cdefa393511d14c3425037b5ba022a34dd6`
+- mermaid.min.js の sha256: `9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820`
 
 > mermaid.min.js が未取得（プレースホルダ）の場合でも、ビルド・テストは
 > 通る設計にしてある。` ```mermaid ` ブロックはコードのまま表示されるだけ。
 
 ## katex/
 
-- 取得元: <https://registry.npmjs.org/katex/-/katex-0.18.11.tgz>（npm tarball の dist/）
+- 取得元: <https://registry.npmjs.org/katex/-/katex-0.19.1.tgz>（npm tarball の dist/）
 - ライセンス: MIT（KaTeX/KaTeX）
 - 更新手順: `scripts/vendor-katex.sh` の `KATEX_VERSION` と `KATEX_ARCHIVE_SHA256` を
   セットで書き換えてリポジトリルートで実行し、このファイルの記録も更新する
-- 取得バージョン: 0.18.11（2026-10-08 取得。0.17.0 から更新し、0.18.2 で修正された
-  勧告 GHSA-238p-pmpm-9mq7 に対応。katex.min.js / katex.min.css / fonts 592KB）
+- 取得バージョン: 0.19.1（2026-12-13 取得。v0.23 Phase 115 で 0.18.11 から更新。0.19.0 の非互換は、フォントに無い
+  文字の警告を strict の仕組みで出すようになったことだけで、テーマは `throwOnError: false` で描くので見た目は変わらない。
+  katex.min.js / katex.min.css / fonts 592KB。0.18.11 は 2026-10-08 に 0.17.0 から更新し、0.18.2 で修正された
+  勧告 GHSA-238p-pmpm-9mq7 に対応した）
   - 0.18.0 で KaTeX 内部の CSS クラスに接頭辞が付いた（破壊的変更）。テーマが参照する
     `.katex-display` は 0.18 でも同じ名前・同じ規則で残っている（theme.css の数式の節）
-- アーカイブ sha256: `a11d6ab44180c6e25a09108c6c391866d0600b49a61ef725368d567f4918ffc3`
+- アーカイブ sha256: `24da5a599eb2fcede2e270b99a6ff48bca816beecc95feeb84e8cccbd1bb34fd`
   （スクリプトは**展開する前**にこれを照合する。アーカイブが一致すれば中身は一意なので
   fonts 20 ファイルもこれで覆える。完成形は `katex.new` へ組んでから差し替えるため、
   失敗しても既存の同梱物は壊れない）
 - 同梱物の sha256（記録用）: katex.min.js
-  `607cb26db8e23fba98ba8e1c0b764ff4c67af35106e59316ec5449a94083fa68` / katex.min.css
-  `b8511ee880e4981ac28bbc3d675a90cb9fa080e275f06d648147ed316cb421ba`
+  `fa140498b8cfc8302cbe5e7cb1bdbc1f952bc38b3fa258ede09e73edbf9a74bc` / katex.min.css
+  `00e0b094171b07f58422075f469b4feac2b2f7bce1aeec943c08da4d697f4dcf`
 - fonts は **woff2 のみ**同梱（css は woff2 → woff → ttf の順で参照するが、
   モダンブラウザは woff2 しか取得しない）。css が `url(fonts/...)` を相対参照する
   ため `katex/` のディレクトリ構造を崩さないこと

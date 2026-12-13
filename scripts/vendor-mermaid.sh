@@ -19,9 +19,9 @@ export LC_ALL=C
 
 # メジャーだけの指定（`11`）にすると実行時期で中身が変わって再現性が無くなるため、
 # vendor-katex.sh / vendor-vaporetto-model.sh と同じくパッチまで固定する
-MERMAID_VERSION="${MERMAID_VERSION:-11.17.2}"
+MERMAID_VERSION="${MERMAID_VERSION:-12.4.1}"
 # **展開する前**にアーカイブ自体を照合する（KaTeX と同じ）
-MERMAID_ARCHIVE_SHA256="${MERMAID_ARCHIVE_SHA256:-6ad2f42c3fc26bbf9e45cbb6d11898972573ea52b33a5f4ff51952899f950ffd}"
+MERMAID_ARCHIVE_SHA256="${MERMAID_ARCHIVE_SHA256:-451500a73f3f24f6c973ba489dd12cdefa393511d14c3425037b5ba022a34dd6}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/crates/setoka-theme/assets/static/vendor/mermaid.min.js"
 NOTICE="$ROOT/crates/setoka-theme/licenses/mermaid.txt"
@@ -58,13 +58,17 @@ echo "束ねたパッケージ: $(wc -l < "$TMP/packages.txt" | tr -d ' ') 個"
 
 # --- 各パッケージのライセンス文を集める（npm の integrity を照合してから展開する）
 mkdir "$TMP/pkgs" "$TMP/texts"
-: > "$TMP/entries.tsv"   # 本文のハッシュ \t 名前 \t 版 \t package.json の license
+: > "$TMP/entries.tsv"   # 本文のハッシュ \t 名前 \t 版 \t package.json の license \t ソースの入手先
 while read -r name version; do
   base="${name##*/}"
   meta="$(curl -fsSL "https://registry.npmjs.org/${name}/${version}")"
   url="$(jq -r '.dist.tarball' <<<"$meta")"
   integrity="$(jq -r '.dist.integrity' <<<"$meta")"
   license="$(jq -r 'if (.license|type) == "string" then .license else (.license.type // "package.json に記載なし") end' <<<"$meta")"
+  # ソースの入手先（package.json の repository）。EPL-2.0（elkjs）はコンパイルした形で配るときにソースの入手先を
+  # 知らせることを求めるので、すべてのパッケージの行に載せる（v0.23 Phase 115）。`git+` と `.git` は外す
+  repo="$(jq -r '(.repository | if type == "string" then . else (.url // "") end) // ""' <<<"$meta" | sed -e 's#^git+##' -e 's#\.git$##' -e 's#^git://#https://#')"
+  [ -n "$repo" ] || repo="npm の ${name}@${version}"
   tgz="$TMP/pkgs/${base}-${version}.tgz"
   curl -fsSL "$url" -o "$tgz"
   got="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
@@ -109,7 +113,7 @@ while read -r name version; do
   fi
   hash="$(shasum -a 256 "$text" | cut -d' ' -f1)"
   [ -f "$TMP/texts/$hash" ] || cp "$text" "$TMP/texts/$hash"
-  printf '%s\t%s\t%s\t%s\n' "$hash" "$name" "$version" "$license" >> "$TMP/entries.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$hash" "$name" "$version" "$license" "$repo" >> "$TMP/entries.tsv"
 done < "$TMP/packages.txt"
 
 # --- 組み立て: mermaid 自身 → 同じ本文ごとに、その本文で配布されているパッケージを列挙
@@ -127,7 +131,7 @@ done < "$TMP/packages.txt"
     while read -r hash; do
       echo
       echo "--------------------------------------------------------------------------------"
-      awk -F'\t' -v h="$hash" '$1 == h { printf "  - %s %s（%s）\n", $2, $3, $4 }' "$TMP/entries.tsv" | sort
+      awk -F'\t' -v h="$hash" '$1 == h { printf "  - %s %s（%s。ソース: %s）\n", $2, $3, $4, $5 }' "$TMP/entries.tsv" | sort
       echo "--------------------------------------------------------------------------------"
       echo
       cat "$TMP/texts/$hash"

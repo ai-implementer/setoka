@@ -22,6 +22,14 @@
     window.mermaid.initialize({
       startOnLoad: false,
       theme: isDark() ? "dark" : "default",
+      // mermaid 12 の既定（レイアウト ELK・新しい見た目・ラベルの折り返し幅 120・箱の最小幅 120）ではなく、11 までの
+      // 見た目を保つ。tankan の SSR の図（docs など backend = "ssr" のサイト）とも見た目をそろえる（v0.23 Phase 115。
+      // 雛形の「記法の例」の flowchart・sequence・gantt・ER・state・pie は 11 とピクセル単位で同じになる。mindmap は
+      // 全体の layout に従って木の形になる）
+      layout: "dagre",
+      look: "classic",
+      flowchart: { wrappingWidth: 200, minNodeWidth: 0 },
+      state: { minNodeWidth: 0 },
     });
     window.mermaid.run();
   }

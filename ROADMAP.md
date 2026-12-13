@@ -92,7 +92,11 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     `last`・`items` を使うとエラーでビルドが止まっていたのが、`0`・空・空の並びになる（変数名の書き間違いや、404 ページの
     ように渡していない変数（`breadcrumbs` など）を使ったときに気付きにくくなる。PR #142 のレビュー指摘）。docs の
     「互換性と更新」の「約束しないもの」に、テンプレートの言語（minijinja）の版を足した
-  - mermaid 12 の必要なブラウザ（Safari 17.4 以降）と、`mermaid.min.js` の大きさ（通常版なら gzip 後で約 500 kB 増える）
+  - mermaid 12・KaTeX 0.19（115）: client 描画の図は mermaid 12.4.1 で描く。必要なブラウザは Safari 17.4 以降。
+    `mermaid.min.js` は約 5.5 MB（gzip 後で約 1.66 MB。11.17.2 より約 680 KB 増える）。テーマの `mermaid-init.js` が
+    11 までの見た目（レイアウト dagre・`look: classic`・ラベルの折り返し幅）を保つが、mindmap は配置が放射状から木の形に
+    変わる。テーマの `mermaid-init.js` を `theme/` で上書きしているサイトは、mermaid 12 の既定の見た目（ELK・新しい
+    見た目）になる。KaTeX 0.19 は見た目は変わらない（フォントに無い文字の警告の出し方だけ）
   - 検索（114。vaporetto 0.7）: モデルの形式が変わる（分かち書きは変わらない）。
     `search.dictionary` で 0.6 の形式のモデルを指定しているサイトは、ビルドが `search.dictionary` とファイル名と変換の手順を
     示すエラーで止まる（vaporetto の `convert_bincode_model` で変換するか、vaporetto 0.7.0 のリリースのモデルに替える。docs の
@@ -590,6 +594,34 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
 - 非互換と注意: 図と数式の見た目の変化 / mermaid 12 の必要なブラウザ（Safari 17.4 以降）/ `mermaid.min.js` の大きさ /
   テーマの `mermaid-init.js` を上書きしている利用者
 - 工数: 中
+- 調べた結果（12-13。最新は mermaid 12.4.1・KaTeX 0.19.1）
+  - mermaid の大きさ（gzip 後）: 11.17.2 は約 0.98 MB、12.4.1 の通常版は約 1.66 MB、tiny 版は約 0.83 MB。tiny 版は mindmap・
+    architecture・図の中の数式を描けず、雛形の「記法の例」の mindmap が client 描画で壊れる
+  - 12.4.1 に入っている版: DOMPurify 3.4.17・js-yaml 4.3.2・KaTeX 0.18.11・elkjs 0.12.0（EPL-2.0 OR GPL-3.0-or-later）
+  - 12 は図ごとの既定が変わった: レイアウトが ELK・見た目が新しいもの（`look: "neo"`）・ラベルの折り返し幅が 200 から 120・
+    箱の最小幅 120
+  - KaTeX 0.19 の非互換は、フォントに無い文字の警告を strict の仕組みで出すようになったことだけ
+- 決定（12-13。ユーザが推奨案で決めた）
+  - mermaid は 12 の通常版（12.4.1）
+  - 見た目は 11 までのものを保つ（tankan の SSR の図ともそろえる）
+  - KaTeX は 0.19.1 に上げる
+  - mindmap は 12 の木の形のままにする（12-13。11 の放射状に戻すには mindmap だけ別に描き分ける処理が要る。tankan の SSR の
+    mindmap は左右に枝が伸びる形で、もともと 11 とも違う。ユーザが推奨案で決めた）
+- やったこと
+  - `scripts/vendor-mermaid.sh`・`scripts/vendor-katex.sh` の版と SHA-256 を替えて差し替え、第三者のライセンスの通知を作り直した。
+    mermaid の通知の各パッケージの行に、ソースの入手先（package.json の repository）を足した（elkjs の EPL-2.0 は、コンパイルした
+    形で配るときにソースの入手先を知らせることを求める）
+  - `scripts/vendor-advisories.sh` の除外 10 件をすべて外して照合し直した。12.4.1 に当てはまるのは、中に入っている DOMPurify 3.4.17 の
+    SAFE_FOR_TEMPLATES の 2 件（修正は 3.4.18）だけで、mermaid も setoka もこのオプションを渡していないことを 12.4.1 の中で確かめて
+    除外に残した（11 の除外 8 件は外れた）
+  - テーマの `mermaid-init.js`: `layout: "dagre"`・`look: "classic"`、flowchart の折り返し幅 200・最小幅 0、state の最小幅 0 を
+    指定した。雛形の「記法の例」の 9 つの図を 11 と撮り比べ、flowchart・sequence・gantt・ER・state・pie はピクセル単位で同じ、
+    class と timeline は文字の描き方のわずかな違いだけ。mindmap は全体の layout に従って放射状から木の形になる（図ごとの
+    `layoutAlgorithm` では戻らなかった）。コンソールのエラーと警告は無い
+  - docs「図」の mermaid.min.js の大きさと必要なブラウザ、vendor の記録（`static/vendor/README.md`）、vendor-update スキルを直した
+  - 確認: テスト 1,256 件・ブラウザのテスト 8 本（client 描画の Mermaid 9 つと KaTeX 3 つ）が通る。`vendor-advisories.sh`・
+    `third-party-licenses.sh check` が通る
+  - 残り: ブラウザでの見た目の確認（ユーザ）
 
 ## 今後の候補
 
@@ -671,7 +703,7 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
   既定の client では build も check も何も言わない。tankan のパースだけ通し、未対応
   （`is_unsupported`）以外の構文エラーを抑制できる warning で報告する案。tankan が未対応の
   書き方を誤りとして報告しないよう、切り分け方を決めてから扱う
-- **mermaid 12 系への更新**（v0.23 Phase 115） — v0.18.1 で 11 系に留めた（12.x は tankan の互換対象の版と
+- ~~**mermaid 12 系への更新**~~ → v0.23 Phase 115（12-13。12.4.1 の通常版で、11 の見た目を保った） — v0.18.1 で 11 系に留めた（12.x は tankan の互換対象の版と
   あわせて決める）。Phase 82 の照合で、11 系の最新の 11.17.2 が束ねる DOMPurify・js-yaml・
   KaTeX に勧告が 5 件見つかり、影響しない理由を書いて `scripts/vendor-advisories.sh` で
   除外している（10-10）。11-06 に DOMPurify の 3 件（修正は 3.4.17）、12-06 に DOMPurify の 2 件（修正は 3.4.18・3.5.0。
