@@ -495,7 +495,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     ブランチで 1 回実行して成功した（run 48093586752）
   - 残り: publish（shikuwasa → amanatsu、jabara。ユーザ）
 
-### 114 検索 ⬜
+### 114 検索 ✅
 
 **概要**: mikan の vaporetto を 0.7 にし（モデルを 0.7 の形式に差し替える）、mikan-wasm の wasm-bindgen を 0.2.130 にして、
 検索 wasm を 1 回で作り直す。同じ作り直しで、mikan の `clippy.toml` の解消と `make_excerpt` のテスト（R10 の残り）も
@@ -570,6 +570,9 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     サイトの dist の差分は `_search/` の `manifest.json`・`model.zst`・`search.js`・`search_bg.wasm`・`THIRD-PARTY-LICENSES.txt`
     だけ（HTML・索引のシャード・`terms.fst`・fragment は同じ）。mikan の fuzz の lockfile は git の管理外なので CI が解き直す
     （開発コンテナには C++ のコンパイラが無く、fuzz のビルドはここでは確かめていない）
+  - PR #144 でマージした（12-13。01a6c7a。レビューの指摘 1 件 = モデルの形式の確認を 0.7 の印だけにした）。fuzz.yml は
+    PR のブランチで実行して 6 対象とも成功した（run 49064460803）。dependabot の #141 は 12-13 に閉じた
+  - 残り: mikan 0.4.0 の publish（ユーザ）
 
 ### 115 図と数式 ⬜
 
