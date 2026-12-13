@@ -364,7 +364,16 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   - 画像の `alt` を除外するのは整合性上の必須条件（comrak が alt を生 HTML 不可の文脈で
     描くため `alt="&lt;abbr …"` に化ける）
 - comrak の API: `render.r#unsafe`（unsafe_ ではない）/ 見出し id の接頭辞は `header_id_prefix`
-  （`header_ids` は無い）/ `format_html` 系は fmt::Write（String）出力
+  （`header_ids` は無い）/ `format_html` 系は fmt::Write（String）出力 / 1.x のノードの構造体は
+  `#[non_exhaustive]` なので `NodeHtmlBlock::new` などで作ってからフィールドを書く（構造体の式で書けない）
+- **comrak は 1.2.0 に固定している**（v0.23 Phase 111。Cargo.toml の `=1.2.0` と dependabot の ignore）。
+  1.3.0 の整形は脚注のラベルの `$` を整形のたびにエスケープし直し（冪等でない）、複数行のインライン数式を
+  1 行にし（TeX の `%` のコメントで意味が変わる）、情報文字列の `&` を `&amp;` にする。1.4.0 はさらに、強調の
+  前後の文字を数値文字参照に変えるときに `cjk_friendly_emphasis` を見ず、日本語の原稿を壊す。上げるときは
+  dependency-update スキルの「手で上げる依存」
+- **拡張 `math_dollars_block` は使わない**。`$$x + y` の次の行の `$$` をブロック数式の開始として読み、後ろの本文を
+  巻き込む（PR #134 のレビュー指摘）。数式が有効なとき、整形は文中の `$` をすべて `\$` にする（用語集の見出しの
+  `escape_heading` も合わせている）
 
 ### watch と dev サーバ
 
@@ -542,6 +551,11 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 
 - `setoka fmt` の不変条件: 本文は format_commonmark の正規形・**frontmatter は生テキストを
   バイト温存**・冪等・差分なしなら書き込まない（mtime 温存）
+  - **冪等は整形を繰り返して保証する**（`markdown::format_document` が出力を整形し直し、変わらなくなるまで。
+    上限 4 回）。comrak の整形は 1 回で正規形にならないことがある（1.2 の空行の無い定義リスト・数式の直後の
+    文字参照。PR #134 のレビュー指摘）。1 回だけの整形に戻すと `fmt` の直後の `fmt --check` が差分を出す。
+    上限までに変わらなくならないページ（情報文字列の `&amp;amp;…` は 1 回ごとに 1 段ずつ外れる）は、パニックと同じく
+    警告を出して原文のまま返す（上限で止めた結果を書かない）
   - **改行コードは原稿のまま**（`format_document` は LF にそろえて整形し、`LineEnding::of` で
     原稿の改行コードへ戻す）。整形差分の判定は `same_ignoring_line_endings` を通す（fmt と
     check の 2 か所。`==` で比べると、Windows の git が CRLF で取り出した原稿がすべて差分になる。Phase 87）

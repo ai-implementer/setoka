@@ -93,7 +93,11 @@ use crate::urlpath::rel_to_slash;
 ///   タブなど）が読めるようになり、そうした API 仕様のブロックの本文 HTML がエラーボックスから描画に変わる。
 ///   本文のキャッシュは原稿のハッシュで照合するので、版を上げないと古いエラーボックスが残る（PR #131 の
 ///   レビュー指摘。試験用のプロジェクトの指紋は変わらない）
-pub const CACHE_FORMAT_VERSION: u32 = 35;
+/// - v36: comrak 0.59 → 1.2.0（v0.23 Phase 111）。1.x の仕様の変化（記号だけの見出しの id・同じ脚注の
+///   定義の重複・`>[!NOTE]`・表の `\\|`・`_www.…_` の自動リンク・複数行のインライン数式の改行を空白に
+///   変えない）と、llms の正規形（整形）の変化（数式が有効なときの `$` のエスケープ・説明の直前に空行の
+///   無い定義リスト）
+pub const CACHE_FORMAT_VERSION: u32 = 36;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -106,8 +110,8 @@ pub const CACHE_FORMAT_VERSION: u32 = 35;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    35,
-    "642febf4b03be2f85f6bd69a8e9f3dc84d6252d5802ca57c6de910a75366e12f",
+    36,
+    "a4a386300ba8adcd19b803d9d9db21a2a53e98dbda2abb757ffc716f48325017",
 );
 
 /// パス1（extract_meta）の結果

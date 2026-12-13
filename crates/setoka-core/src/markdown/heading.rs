@@ -17,7 +17,6 @@ use std::sync::{Mutex, PoisonError};
 
 use comrak::Anchorizer;
 use comrak::adapters::{HeadingAdapter, HeadingMeta};
-use comrak::nodes::Sourcepos;
 
 use super::escape_html;
 
@@ -46,12 +45,7 @@ impl PermalinkHeadings {
 }
 
 impl HeadingAdapter for PermalinkHeadings {
-    fn enter(
-        &self,
-        output: &mut dyn fmt::Write,
-        heading: &HeadingMeta,
-        _sourcepos: Option<Sourcepos>,
-    ) -> fmt::Result {
+    fn enter(&self, output: &mut dyn fmt::Write, heading: &HeadingMeta) -> fmt::Result {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let id = state.anchorizer.anchorize(&heading.content);
         write!(output, "<h{} id=\"{}\">", heading.level, escape_html(&id))?;

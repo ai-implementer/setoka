@@ -476,7 +476,7 @@ fn glossary_page(content_dir: &Path, opts: &MarkdownOptions) -> Result<Option<Pa
         "" => scan::stem_title(&rel),
         title => title.to_string(),
     };
-    let source = markdown::glossary::page_markdown(&heading, &opts.glossary.terms);
+    let source = markdown::glossary::page_markdown(&heading, &opts.glossary.terms, opts.math);
     let src = content_dir.join(&rel);
     let meta = markdown::extract_meta(&source, opts, &src)?;
     let title = meta
@@ -520,7 +520,10 @@ fn search_result_page(
         title => title.to_string(),
     };
     // タイトルの Markdown の記号は文字のまま出す（用語集と同じ。B8）
-    let source = format!("# {}\n", markdown::glossary::escape_heading(&heading));
+    let source = format!(
+        "# {}\n",
+        markdown::glossary::escape_heading(&heading, opts.math)
+    );
     let src = content_dir.join(&rel);
     let meta = markdown::extract_meta(&source, opts, &src)?;
     let title = meta
@@ -601,6 +604,8 @@ pub fn normalize_markdown(page: &Page, opts: &MarkdownOptions) -> Result<String,
 /// - 冪等: `format_document` の出力を再整形しても変化しない
 /// - comrak の整形がパニックするページ（既知バグ）は原文のまま返す
 ///   （= 整形スキップ。fmt は書き込まず、check も差分として扱わない）
+/// - 整形を繰り返しても結果が変わり続けるページ（`markdown::format_document` の上限。情報文字列の
+///   `&amp;amp;` のように文字参照が重なっている等）も、警告を出して原文のまま返す
 /// - frontmatter のつもりの記述が読まれていないページ（閉じ忘れ等）も原文のまま返す。
 ///   整形すると先頭の `---` が区切り線の `-----` に変わり、frontmatter だった痕跡が
 ///   消える。直し方は lint の `frontmatter-unrecognized` が知らせる
@@ -619,13 +624,21 @@ pub fn format_document(page: &Page, opts: &MarkdownOptions) -> Result<String, Co
         return Ok(page.source.to_string());
     }
     match markdown::catch_formatter_panic(|| markdown::format_document(&source, opts)) {
-        Some(result) => result.map(|doc| {
+        Some(Ok(Some(doc))) => {
             let rest = line_ending.apply(&doc.rest);
-            match doc.frontmatter {
+            Ok(match doc.frontmatter {
                 Some(lf_raw) => format!("{}{rest}", original_of_lf(&page.source, &lf_raw)),
                 None => rest,
-            }
-        }),
+            })
+        }
+        Some(Ok(None)) => {
+            tracing::warn!(
+                page = %page.rel.display(),
+                "comrak の整形を繰り返しても結果が変わり続けるため、このページの整形をスキップします（情報文字列の `&amp;amp;` のように文字参照が重なっている箇所など）"
+            );
+            Ok(page.source.to_string())
+        }
+        Some(Err(e)) => Err(e),
         None => {
             tracing::warn!(
                 page = %page.rel.display(),

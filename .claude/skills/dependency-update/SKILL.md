@@ -26,7 +26,7 @@ description: 依存の更新と監視の扱い（dependabot の PR・deps.yml �
 - **cargo**（それ以外の cargo の直接依存）
 - **actions**（github-actions。フル SHA と版のコメントを一緒に上げる）
 
-wasm-bindgen は ignore してある（下の「手で上げる依存」）。間接依存は dependabot が上げない
+wasm-bindgen と comrak の 1.3 以降は ignore してある（下の「手で上げる依存」）。間接依存は dependabot が上げない
 （勧告が出たら deps.yml が知らせるので、そのときに `cargo update -p <crate>`）。
 
 ### CI の結果から追随作業を見分ける
@@ -87,6 +87,13 @@ PR のブランチを取ってきて、落ちた検査ごとに直してから�
 
 - **wasm-bindgen** — Cargo.toml の `=` 固定と wasm-bindgen-cli の版を一緒に上げ、検索 wasm を
   作り直す（vendor-update スキルの 1）
+- **comrak** — 1.2.0 に固定して、1.3 以降は dependabot で ignore している（v0.23 Phase 111）。1.3.0 の
+  CommonMark の整形は、脚注のラベルの `$` を整形のたびにエスケープし直す・複数行のインライン数式を 1 行にする・
+  情報文字列の `&` を `&amp;` にする。1.4.0 はさらに、強調の前後の文字を数値文字参照に変えるときに
+  `cjk_friendly_emphasis` を見ず、`setoka fmt` が日本語の原稿を壊す（`これは**「重要」**です` →
+  `これ&#12399;**「重要」**&#12391;す`）。上げるときは Cargo.toml の `=1.2.0` を直し、setoka-core の `format_test` の
+  `日本語の約物に隣接した強調は整形で変わらない`・`脚注のラベル_複数行の数式_情報文字列は整形で変わらない` と、
+  docs・雛形のサイトの `setoka fmt --check` が通るかを見る。通ったら dependabot.yml の ignore を外す
 - **cargo-deny・cargo-about** — cargo-deny は action の版、cargo-about は
   `scripts/third-party-licenses.sh` の `ABOUT_VERSION`。上げたら生成物の差分を確かめる
 

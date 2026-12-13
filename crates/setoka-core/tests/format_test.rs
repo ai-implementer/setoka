@@ -157,9 +157,31 @@ fn 数式の_dollar_区切りは温存される() {
     let out = format_str(MATH_SAMPLE);
     assert!(out.contains("$x^2 + y^2$"), "out:\n{out}");
     assert!(out.contains("$`a+b`$"), "out:\n{out}");
+    // ブロック数式は改行を保つ（comrak 1.3.0 の整形は 1 行にまとめた）
     assert!(out.contains("$$\n\\int_0^1 f(x) \\, dx\n$$"), "out:\n{out}");
-    // 通貨表記は数式化も $ エスケープもされない
-    assert!(out.contains("コーヒーは $5、ランチは $12"), "out:\n{out}");
+    // 通貨表記は数式にならない。comrak 1.2 以降の整形は数式が有効だと文中の `$` をすべて `\$` にする
+    // （v0.23 Phase 111。0.59 まではエスケープしなかった）
+    assert!(
+        out.contains("コーヒーは \\$5、ランチは \\$12"),
+        "out:\n{out}"
+    );
+}
+
+/// 日本語の約物に隣接した強調（cjk_friendly_emphasis）を整形が書いたまま残す。comrak 1.4.0 の整形は
+/// 強調の前後の文字を数値文字参照（`&#12399;`）に変えて、この原稿を壊した（v0.23 Phase 111 で 1.2.0 に止めた理由の 1 つ）
+#[test]
+fn 日本語の約物に隣接した強調は整形で変わらない() {
+    let body = "# 強調\n\n\
+                これは**「重要」**です。\n\n\
+                **この文は重要です。**但し例外もあります。\n\n\
+                これは*「強調」*です。\n\n\
+                これは~~「取消」~~です。\n\n\
+                [リンク](a.md)**強調**です。\n\n\
+                **「重要」**[リンク](a.md)です。\n\n\
+                日本語**English**日本語。\n\n\
+                「**引用**」です。\n";
+    let src = format!("---\ntitle: 強調\n---\n\n{body}");
+    assert_eq!(format_str(&src), src);
 }
 
 #[test]
@@ -167,6 +189,54 @@ fn 数式でも整形は冪等() {
     let once = format_str(MATH_SAMPLE);
     let twice = format_str(&once);
     assert_eq!(once, twice, "format(format(x)) == format(x)");
+}
+
+/// comrak 1.3.0 の整形で壊れた書き方を、整形が書いたまま残す（PR #134 のレビュー指摘。v0.23 Phase 111 で
+/// comrak を 1.2.0 に止めた理由）。1.3.0 は脚注のラベルの `$` を整形のたびにエスケープし直し（`[^$100]` →
+/// `[^\$100]` → `[^\\\$100]`）、複数行のインライン数式を 1 行にし（TeX の `%` のコメントが次の行まで
+/// 取り込んで意味が変わる）、情報文字列の `&` を `&amp;` にした
+#[test]
+fn 脚注のラベル_複数行の数式_情報文字列は整形で変わらない() {
+    let body = "# t\n\n\
+                価格[^$100]。\n\n\
+                式 $x % comment\n+y$ の段落。\n\n\
+                $$x + y\n$$\n\n\
+                ```rust title=\"A & B\"\nfn a() {}\n```\n\n\
+                [^$100]:\n    説明\n";
+    let src = format!("---\ntitle: t\n---\n\n{body}");
+    let once = format_str(&src);
+    assert_eq!(once, src);
+    assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
+}
+
+/// comrak 1.2 の整形が 1 回で正規形にならない原稿でも、`setoka fmt` の結果は 1 回で安定する（PR #134 の
+/// レビュー指摘。`format_document` が変わらなくなるまで整形し直す）。空行の無い定義リストの説明に箇条書きが
+/// 続く原稿は、1 回目で説明の後ろに、2 回目で用語の後ろに空行が入っていた（箇条書きは説明の中に残る）。
+/// 数式の直後の数字の文字参照は、1 回目で `$x$2`、2 回目で `\$x\$2` になっていた（0.59 から 1 回目で
+/// 数式でなくなる。comrak の整形の挙動）
+#[test]
+fn 一度の整形で安定しない原稿も_fmt_の結果は冪等() {
+    for body in ["料金\n: 基本料金\n  - 月額\n  - 年額\n", "$x$&#50;\n"] {
+        let src = format!("---\ntitle: t\n---\n\n# t\n\n{body}");
+        let once = format_str(&src);
+        assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
+    }
+    let out = format_str("# t\n\n料金\n: 基本料金\n  - 月額\n  - 年額\n");
+    assert!(out.contains("料金\n\n: 基本料金\n"), "out:\n{out}");
+    assert!(
+        out.contains("\n  - 月額\n  - 年額\n"),
+        "箇条書きは説明の中に残る:\n{out}"
+    );
+}
+
+/// 整形を繰り返しても変わり続ける原稿は整形しない（原稿のまま返す。PR #134 の 3 回目のレビュー指摘）。
+/// 情報文字列の文字参照は 1 回の整形ごとに 1 段ずつ外れる（0.59 から）ので、重なった `&amp;amp;…` は上限の
+/// 回数では変わらなくならない。上限で止めた結果を書くと `fmt` の直後の `fmt --check` が差分を出していた
+#[test]
+fn 整形を繰り返しても変わり続ける原稿は原稿のまま返す() {
+    let src = "---\ntitle: t\n---\n\n# t\n\n\
+               ```rust title=\"A &amp;amp;amp;amp;amp; B\"\nfn main() {}\n```\n";
+    assert_eq!(format_str(src), src);
 }
 
 #[test]
