@@ -296,7 +296,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     setoka と今の setoka で、corpus の 100 個の図（SSR 92・未対応でクライアント描画にする 8）を `backend = "ssr"` で
     ビルドした dist とログ、docs と雛形のサイトの dist がバイト単位で同じ
 
-### 111 comrak 1.x ⬜
+### 111 comrak 1.x ✅
 
 **概要**: comrak を 0.59 から 1.x（11-28 の最新は 1.2.0）へ上げる。本文 HTML が変わりうるので、スナップショットの
 差分を目で確かめ、変わったら `CACHE_FORMAT_VERSION` を上げる。
@@ -355,6 +355,7 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     ビルドし、docs と雛形のサイトの dist・`check --format json` がバイト単位で同じ。docs と雛形の原稿は `setoka fmt --check`
     が通る。ブラウザのテスト 8 本が通る（数式が KaTeX で描かれる）。1.x の仕様の変化は、CHANGELOG の例を集めたページを
     main と比べて確かめた（上の「非互換と注意に書く見込みのもの」）
+  - PR #134 でマージした（12-13。71b2f28。レビュー 3 回分を反映）
 
 ### 112 minijinja 3 ⬜
 
