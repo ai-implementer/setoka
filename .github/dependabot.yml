@@ -28,6 +28,10 @@ updates:
       # コメント。v0.23 Phase 111）。直った版が出たら dependency-update スキルの手順で確かめて手動で上げる
       - dependency-name: comrak
         versions: [">= 1.3.0"]
+      # 3.0.0 は作り直しの版で、原稿の走査と kunenbo の出力ディレクトリの操作の動作を確かめてから上げる
+      # （ROADMAP の「その他の候補」の「walkdir 3 系への更新」。12-13）
+      - dependency-name: walkdir
+        versions: [">= 3.0.0"]
     groups:
       # 本文 HTML が変わりうる依存。スナップショットの確認と CACHE_FORMAT_VERSION の bump が
       # 要るので、ほかの依存のマージを止めないよう別の PR にする（組は上から順に当てはめる）

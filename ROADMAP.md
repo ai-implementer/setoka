@@ -486,6 +486,8 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - mikan の `lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足して `crates/mikan/clippy.toml` を消す
   - `make_excerpt`（135 行）の窓を選ぶ処理を出し、総当たりの参照実装と比べるテストを書く
   - 検索 wasm と第三者のライセンスの通知を作り直す（`scripts/third-party-licenses.sh`）
+  - 作り直す前に、検索 wasm に入る crate の版を `cargo update` で上げる（dependabot の #137 = serde・serde_derive 1.0.230 は
+    wasm の作り直しが要るので、12-13 に閉じてここに回した）
   - 分かち書きが変わらないことを `setoka search` とキャッシュの指紋で確かめる。変わったら `CACHE_FORMAT_VERSION` を上げる。
     索引の `FORMAT_VERSION` は上げない
   - `search.dictionary` の利用者の移行（PR #116 のレビュー指摘）: setoka は `search.dictionary` で指定したモデルをそのまま
@@ -573,6 +575,11 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
 
 ### その他の候補
 
+- **walkdir 3 系への更新**（v0.24 の候補。12-13 に dependabot の #138 を閉じて決めた）— walkdir 3.0.0（12-07）は作り直しの版で、
+  ファイルの確認から使用までの間にディレクトリがリンクに差し替えられる問題（TOCTOU）への対策として、親ディレクトリの記述子からの
+  相対で開くように書き直し、メタデータの型も std のものから walkdir 独自の型に変わった。setoka は原稿の走査（シンボリックリンクの
+  区別を含む。`markdown_census`）・静的ファイルの走査（setoka-render の `assets.rs`）・kunenbo の孤児掃除（`orphans.rs`）に使うので、
+  動作を確かめてから上げる。notify・rust-embed・syntect が walkdir 2 のままなので 2 と 3 が両方入る。kunenbo（公開済み）の版も決める。`dependabot.yml` で 3 以降を止めている
 - **hebesu を単独のコマンドとして出す**（v0.24 の候補。v0.22 Phase 104 で延期を決め、v0.23 の計画で v0.24 へ移した。11-30 に確定）— Markdown（や素のテキスト）を
   読んで表記ゆれを報告・自動修正する CLI。Markdown を読むなら comrak に依存し、コードブロック・URL を除く決めごと
   （setoka-core の `extract_text_spans` と同じにするか）と、用語辞書の書き方（設定ファイル）を決める
