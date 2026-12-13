@@ -28,7 +28,7 @@
 - 生成日: 2026-12-13（wasm-bindgen 0.2.130 / binaryen version_131 / wasm-opt -Oz / rustc 1.100.1。
   開発コンテナ（Linux aarch64）で生成）。v0.23 Phase 114: vaporetto 0.6 → 0.7（モデルの形式が postcard に変わる）・
   wasm-bindgen 0.2.126 → 0.2.130・serde 1.0.230・mikan 0.4.0（旧形式のモデルの見分けと `make_excerpt` の整理）。
-  wasm は 2,605 バイト減った（531,771 → 529,166）。`search.js` は wasm-bindgen の版で変わり、`search-client.js` は
+  wasm は 2,354 バイト減った（531,771 → 529,417）。`search.js` は wasm-bindgen の版で変わり、`search-client.js` は
   前回とバイト同一。wasm に絶対パスは入っていない
 - 以前の生成（新しい順。2026-12-09 までは wasm-bindgen 0.2.126。binaryen の版はどれも同じ）
   - 2026-12-09（rustc 1.100.0）: serde_json 1.0.154 → 1.0.157 に追随（RUSTSEC-2026-0649・0650・0659 の修正）。

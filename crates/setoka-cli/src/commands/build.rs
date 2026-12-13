@@ -1040,6 +1040,32 @@ mod tests {
         assert!(message.contains("search.dictionary"), "{message}");
         assert!(message.contains("dict.model.zst"), "{message}");
         assert!(message.contains("convert_bincode_model"), "{message}");
+
+        // 0.7 でも旧形式でもない印のモデルも、索引するページが無くて（すべて `search: false`）トークナイザを作らない
+        // ときでもエラーにする（旧形式だけを拒んでいたので、ビルドが通って読めないモデルを dist へ写していた。
+        // PR #144 のレビュー指摘）
+        let head = b"VaporettoTokenizer 0.4.0\n\x00\x01\x02";
+        let mut unknown = vec![0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x00];
+        unknown
+            .extend_from_slice(&((u32::try_from(head.len()).unwrap() << 3) | 1).to_le_bytes()[..3]);
+        unknown.extend_from_slice(head);
+        fs::write(&dictionary, unknown).unwrap();
+        fs::write(
+            root.join("content/index.md"),
+            "---\nsearch: false\n---\n\n# ホーム\n\n本文です。\n",
+        )
+        .unwrap();
+        let mut session = BuildSession::new(&rc, false).unwrap();
+        let err = build_once(
+            &rc,
+            LiveReloadMode::None,
+            &mut session,
+            BuildFlags::default(),
+        )
+        .unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("search.dictionary"), "{message}");
+        assert!(message.contains("dict.model.zst"), "{message}");
     }
 
     #[test]

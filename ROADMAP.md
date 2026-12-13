@@ -552,7 +552,9 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - mikan: `lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足して `crates/mikan/clippy.toml` を消した
     （ワークスペースの書き込みの口の縛りに入る）。`make_excerpt` から窓を選ぶ処理を `choose_window_start` に出し、総当たりの
     参照実装と 5,000 通りの入力で比べるテストを書いた（同数のときの選び方を変えると落ちる）。旧形式のモデルを見分けて
-    `FormatError::LegacyModel` を返し、形式だけを確かめる `Tokenizer::check_zstd_model_bytes` を足した。版は 0.4.0
+    `FormatError::LegacyModel` を返し、形式だけを確かめる `Tokenizer::check_zstd_model_bytes` を足した（今の形式の印だけを通し、
+    ほかの印は `FormatError::Model`。旧形式だけを拒んでいたので、索引するページが無いと読めないモデルを dist へ写していた =
+    PR #144 のレビュー指摘）。版は 0.4.0
   - setoka-index: `search.dictionary` のモデルの形式を索引の組み立ての最初に必ず確かめる（キャッシュがすべて当たるとトークナイザを
     作らないので、確かめないと読めないモデルを dist へ写していた）。旧形式は `search.dictionary`・ファイル名・変換の手順を示す
     エラー、ほかの読めないモデルは設定のキーとファイル名を示すエラー（どちらも終了コード 2）。v0.22 の setoka で作った索引の

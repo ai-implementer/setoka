@@ -23,6 +23,11 @@ pub struct Tokenizer {
 /// vaporetto は印が違うと「model version mismatch」とだけ返すので、旧形式はここで見分ける（v0.23 Phase 114）
 const LEGACY_MODEL_MAGIC: &[u8] = b"VaporettoTokenizer 0.5.0\n";
 
+/// 今の vaporetto（0.7）が読むモデルの先頭の印（vaporetto の `MODEL_MAGIC` と同じ。vaporetto は公開していないので写す）。
+/// [`Tokenizer::check_zstd_model_bytes`] はこれと照合する（旧形式だけを拒むと、ほかの読めないモデルを通して
+/// しまう。PR #144 のレビュー指摘）。長さは [`LEGACY_MODEL_MAGIC`] と同じ
+const MODEL_MAGIC: &[u8] = b"VaporettoTokenizer 0.7.0\n";
+
 impl Tokenizer {
     /// zstd 圧縮モデル（`.model.zst` のバイト列）から構築する。
     /// 伸長は純 Rust の ruzstd（wasm でも同じコードが動く）。vaporetto 0.6 以前の形式のモデルは
@@ -40,9 +45,10 @@ impl Tokenizer {
         })
     }
 
-    /// モデルの形式だけを確かめる（先頭を伸長して印を見る。モデル全体は読まない）。vaporetto 0.6 以前の
-    /// 形式なら [`FormatError::LegacyModel`]。トークナイザを作らずに済む呼び出し側（索引のキャッシュが
-    /// すべて当たったとき）でも、渡されたモデルが読めない形式だと先に気付けるようにする
+    /// モデルの形式だけを確かめる（先頭を伸長して印を見る。モデル全体は読まない）。今の形式（vaporetto 0.7）の
+    /// 印でなければエラーで、vaporetto 0.6 以前の形式なら [`FormatError::LegacyModel`]、ほかは
+    /// [`FormatError::Model`]。トークナイザを作らずに済む呼び出し側（索引のキャッシュがすべて当たったとき・
+    /// 索引するページが無いとき）でも、渡されたモデルが読めない形式だと先に気付けるようにする
     pub fn check_zstd_model_bytes(bytes: &[u8]) -> Result<(), FormatError> {
         open_model(bytes).map(|_| ())
     }
@@ -78,18 +84,22 @@ impl Tokenizer {
 type ModelDecoder<'a> =
     ruzstd::decoding::StreamingDecoder<&'a [u8], ruzstd::decoding::FrameDecoder>;
 
-/// zstd を伸長し、先頭の印（[`LEGACY_MODEL_MAGIC`] と同じ長さ）を読んで返す。旧形式の印なら
-/// [`FormatError::LegacyModel`]。返した先頭と残りの伸長をつなげば、モデル全体を読める
+/// zstd を伸長し、先頭の印を読んで照合する。今の形式の印（[`MODEL_MAGIC`]）なら先頭と残りの伸長を返し
+/// （つなげばモデル全体を読める）、旧形式の印なら [`FormatError::LegacyModel`]、それ以外は [`FormatError::Model`]
 fn open_model(bytes: &[u8]) -> Result<(Vec<u8>, ModelDecoder<'_>), FormatError> {
     let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes)
         .map_err(|e| FormatError::Model(format!("zstd 伸長に失敗: {e}")))?;
-    let mut head = vec![0; LEGACY_MODEL_MAGIC.len()];
+    let mut head = vec![0; MODEL_MAGIC.len()];
     std::io::Read::read_exact(&mut decoder, &mut head)
         .map_err(|e| FormatError::Model(format!("zstd 伸長に失敗: {e}")))?;
-    if head == LEGACY_MODEL_MAGIC {
-        return Err(FormatError::LegacyModel);
+    match head.as_slice() {
+        h if h == MODEL_MAGIC => Ok((head, decoder)),
+        h if h == LEGACY_MODEL_MAGIC => Err(FormatError::LegacyModel),
+        _ => Err(FormatError::Model(
+            "vaporetto のモデルではないか、対応していない版の形式です（先頭の印が違います）"
+                .to_string(),
+        )),
     }
-    Ok((head, decoder))
 }
 
 #[cfg(test)]
@@ -129,12 +139,21 @@ mod tests {
         // 同梱のモデル（0.7 の形式）は通る
         let bundled = include_bytes!("../assets/model/bccwj-suw_c1.0.model.zst");
         assert!(Tokenizer::check_zstd_model_bytes(bundled).is_ok());
-        // 印の違うほかのモデルは今までどおり Model のエラー
-        let other = zstd_raw(b"VaporettoTokenizer 0.4.0\n\x00\x01\x02");
-        assert!(matches!(
-            Tokenizer::from_zstd_model_bytes(&other),
-            Err(crate::FormatError::Model(_))
-        ));
+        // 印の違うほかのモデルは Model のエラー。形式だけの確認でも通さない（旧形式だけを拒んでいたので、索引する
+        // ページが無いと読めないモデルを dist へ写していた。PR #144 のレビュー指摘）
+        for other in [
+            zstd_raw(b"VaporettoTokenizer 0.4.0\n\x00\x01\x02"),
+            zstd_raw(b"not a vaporetto model at all\n"),
+        ] {
+            assert!(matches!(
+                Tokenizer::check_zstd_model_bytes(&other),
+                Err(crate::FormatError::Model(_))
+            ));
+            assert!(matches!(
+                Tokenizer::from_zstd_model_bytes(&other),
+                Err(crate::FormatError::Model(_))
+            ));
+        }
     }
 
     /// 分割点はモデル依存なので、結合結果（＝分割不変量）と正規化を検証する
