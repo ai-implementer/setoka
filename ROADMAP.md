@@ -81,6 +81,23 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
   - ブラウザのテスト（`tests/browser/`）・test-cross（Windows・macOS）・docs ゲート・`docs_excerpt` が通る
   - 仮決めのままの判断点が無い（残すならリリースノートに書く。計画の 2 つの仮決めは 11-30 に確定済み）
   - crates.io への公開は判定に入れない（setoka のリリースと非同期。setoka はワークスペースの path で使う）
+- **リリース判定の確認**（12-13。main 6cf21a3）
+  - 依存: 範囲の外の 8 件のうち 7 件（minijinja 3・saphyr 0.4・notify 9・vaporetto 0.7・wasm-bindgen 0.2.130・mermaid 12・
+    KaTeX 0.19）は最新。comrak は 1.2.0 に固定した（1.3.0 以降の整形が `setoka fmt` の冪等性と原稿の意味を壊すため。Phase 111。
+    リリースノートに書く）。範囲内は PR #148 の `cargo update` で上げ、`cargo update --dry-run` の更新は無い。dependabot の
+    開いた PR は無い。cargo-deny と deps.yml（12-13）は通る
+  - 持ち越し: R6・R7・E4・R10・同じ処理が 2 か所 がすべて取り消し線と行き先になっている
+  - v0.22.0 との比較: v0.22.0 のタグ（703d675）の setoka と今の setoka で、今の docs と `setoka new` の雛形のサイトを同じ原稿で
+    ビルドして比べた。差分はどちらも次の 10 ファイルだけで、すべて意図した変化。HTML・llms-full.txt・検索の索引のシャード・
+    `terms.fst` は同じ
+    - `_assets/vendor/mermaid.min.js`・`_assets/vendor/katex/`（2 ファイル）・`_assets/vendor/THIRD-PARTY-LICENSES.txt`・
+      `_assets/js/mermaid-init.js`: mermaid 12.4.1・KaTeX 0.19.1 と 11 の見た目を保つ設定（115）
+    - `_search/model.zst`・`_search/manifest.json`（モデルの SHA-256 と内容のハッシュ）・`_search/search_bg.wasm`・`_search/search.js`・
+      `_search/THIRD-PARTY-LICENSES.txt`: vaporetto 0.7 のモデルと作り直した検索 wasm（114・PR #148。分かち書きは変わらない）
+    - docs と雛形の原稿は、今の setoka の `setoka fmt --check` が通る。comrak 1.2 の仕様の変化（記号だけの見出しの id など）・
+      地の文の `$` の書き換え・Unicode 18 の見出しの id は、docs と雛形の原稿では当たらない
+  - ブラウザのテスト・test-cross（Windows・macOS）・docs ゲート・`docs_excerpt` は、最後の PR（#148）の CI で通っている
+  - 仮決めのままの判断点は無い
 - **非互換と注意に書く見込みのもの**
   - comrak・mermaid・KaTeX の更新による、本文の HTML と図・数式の見た目の変化。comrak の整形の結果が変われば、
     `setoka fmt` が原稿を書き換える（`setoka check` が整形の差分を報告する）
@@ -116,6 +133,10 @@ kunenbo（どれも 0.1.0）は crates.io で公開済み（setoka のリリー�
     `\\|` で列が終わる・`_www.example.com_` が自動リンクになる・複数行のインライン数式の改行が HTML に残る（TeX の
     `%` のコメントが行の終わりで切れる）。本文のキャッシュの形式の版を上げる（v36）。comrak は 1.2.0 に固定している
     （1.3.0 以降の整形が `setoka fmt` の冪等性と原稿の意味を壊すため。Phase 111 の「調べた結果」）
+  - Unicode 18（リリースの前の `cargo update`。PR #148）: Unicode 18 で新しく割り当てられた文字（U+1B123 など）を含む見出しの
+    id が変わる（その文字が id に残り、続く同じ名前の見出しの番号もずれる）。ページ内のリンクや外のサイトからのリンクが
+    その見出しを指していれば直す。本文のキャッシュの形式の版を上げる（v37）ので、最初のビルドが全ページを作り直す
+    （PR #149 のレビュー指摘）
 - **ユーザの作業**
 
   | 作業 | Phase | 時期 |
