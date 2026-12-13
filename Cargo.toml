@@ -35,8 +35,9 @@ syntect = { version = "5.3", default-features = false, features = [
 # syntect の拡張構文セット（bat のアセット由来。TypeScript/TSX/TOML/Dockerfile 等を補完）。
 # default は onig を引くため必ず default-features = false + syntect-fancy
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
-# テンプレート（凍結: minijinja。ランタイム解釈＝将来のテンプレ ホットリロード用）
-minijinja = { version = "2.21", features = ["loader"] }
+# テンプレート（凍結: minijinja。ランタイム解釈＝将来のテンプレ ホットリロード用）。3 系は serde が既定で無効なので
+# feature `serde` を付ける（テンプレートに渡す値は `minijinja::value::Serde` で包む。v0.23 Phase 112）
+minijinja = { version = "3", features = ["serde"] }
 # ページ並列レンダリング（凍結: rayon。ワークスティーリングのデータ並列）
 rayon = "1.11"
 # include-exclude: テーマの vendor 更新メモ（static/vendor/README.md）を埋め込みから外す
