@@ -30,8 +30,11 @@ ARG DEV_WORKSPACE=/workspaces/setoka
 # sudo: post-create.sh が named volume マウント点の所有権を直すため（DEV_USER に NOPASSWD）
 # openssh-client: `container run --ssh` の agent フォワードでの git push/fetch 用
 # jq: JSON の整形・取り出し（gh api の結果確認、scripts/*.sh やエージェントの作業用）
+# bubblewrap/socat: Claude Code の sandbox が Linux で使う（ユーザ設定の sandbox.failIfUnavailable が
+#   true だと、どちらかが無いだけで起動しない。コンテナ内の /proc の制限への対処は
+#   .claude/settings.json の enableWeakerNestedSandbox。README.md「落とし穴」参照）
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git gcc jq libc6-dev make openssh-client procps sudo xz-utils \
+        bubblewrap ca-certificates curl git gcc jq libc6-dev make openssh-client procps socat sudo xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # GitHub の公式 SSH ホスト鍵（https://api.github.com/meta の ssh_keys）を焼き込み。

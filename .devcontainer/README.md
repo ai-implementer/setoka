@@ -116,6 +116,20 @@ cargo build -p setoka-cli
   ディレクトリも rw）。VM による隔離はホスト認証・設定には及ばない前提で使う（GH_TOKEN も `container inspect` の env には出ないが exec へは渡る）
 - **`~/.claude.json` は共有しない**: `CLAUDE_CONFIG_DIR=~/.claude` により Linux 側の
   状態ファイルは `~/.claude/` 配下に入り、ホスト mac の `~/.claude.json` と書き込み競合しない
+- **Claude Code の sandbox には bubblewrap と socat が要る**: ユーザ設定 `~/.claude/settings.json`
+  （ラッパー経路はホストと共有）で `sandbox.enabled` と `sandbox.failIfUnavailable` が true だと、
+  Linux ではどちらかが無いだけで Claude Code が起動しない（`sandbox required but unavailable`）。
+  Dockerfile の apt で入れている。焼き直す前のイメージなら、動いているコンテナで
+  `sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap socat` を実行しても
+  起動する（イメージは apt の一覧を消しているので update が要る。`down` → `up` で消える）
+- **sandbox は `/proc` を新しく mount せずに bind する**（`.claude/settings.json` の
+  `sandbox.enableWeakerNestedSandbox`）: コンテナの `/proc` は一部が隠されている（`/proc/keys` などが
+  `/dev/null` に差し替えられ、`/proc/sys` などは読み取り専用）ため、新しい PID 名前空間に `/proc` を
+  mount できず、この設定が無いと Bash のコマンドがすべて
+  `bwrap: Can't mount proc on /proc: Operation not permitted` で失敗する（apple container で確認済み。
+  devcontainer 経路の Docker では未確認）。代わりに sandbox 内からほかのプロセスの情報
+  （`/proc/1/cmdline` など）が読める。書き込みの制限とネットワークの許可一覧はそのまま。
+  Linux と WSL2 だけで使われる設定で、ホストの macOS には影響しない
 - **テレメトリはラッパーの shell / claude / codex だけ**: OTEL 設定は exec 時の注入で、run には焼かない
   （焼くと `container inspect` にキーが残る）。devcontainer 経路や素の `container exec` では送られない
 - **メモリ**: apple container はコンテナ = 軽量 VM。ラッパーが既定 8g を割り当てる
