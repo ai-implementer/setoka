@@ -5,14 +5,200 @@ setoka の開発計画（今の版の Phase・候補）と、これまでの版�
 判断の経緯）は [ROADMAP-history.md](ROADMAP-history.md)。レビュー・見直しの未着手の項目は、下の
 「レビューからの持ち越し（未着手）」で状態を管理する。
 
-## 現在: v0.23 まで公開済み
+## 現在: v0.24（Phase 116〜121）
 
 **v0.23.0 まで公開済み**。crates.io で公開済みなのは kabosu 0.2.1 / tankan 0.2.3 / mikan 0.4.0 / shikuwasa・amanatsu・jabara 0.2.0 /
 hebesu・kunenbo 0.1.0（setoka のリリースとは非同期。手順は `publish-crate` スキル。v0.23 で版を上げた 5 つは 12-13 に公開した）。
-v0.23 の計画と各 Phase の記録は
-ROADMAP-history.md の「完了済み: v0.23（Phase 108〜115）の内訳」。次の版（v0.24）は未策定で、候補は下の「今後の候補」
-（v0.23 で v0.24 の候補にしたもの = ci.yml のシェルの e2e を Windows でも動かす・hebesu の単独のコマンド・client 描画の
-Mermaid の書き間違いを check で報告する・性能（E5）・walkdir 3 系への更新、など）。
+v0.23 の計画と各 Phase の記録は ROADMAP-history.md の「完了済み: v0.23（Phase 108〜115）の内訳」。
+
+次は **v0.24**（テーマ「**執筆の時の検査を広げ、性能を測る**」）を 6 つの Phase で進める。12-13 に策定した。v0.23 で v0.24 の
+候補に回した 5 つ（Mermaid の書き間違いの check・hebesu の単独のコマンド・性能（E5）・Windows のシェルの e2e・walkdir 3）と、
+v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の警告など）から選んだ。
+
+- **範囲**（12-27 にユーザが確定）: v0.24 に入れるのは「執筆の時の検査」と「性能」の 2 つのまとまり。「検証の穴」（Windows の
+  シェルの e2e・CI の穴・長い関数）と「依存」（walkdir 3）は v0.25 の候補に移す。v0.23 で残った点は、まとまりに依らず入れる
+  （ライセンスの表記の不足を含むため）
+
+### v0.24 の方針
+
+- **目的**: 書いているときに気付ける誤りを増やす（client 描画の Mermaid・API 仕様の参照・表記ゆれを単独で）。あわせて、
+  今の性能を測って記録し、測った結果で目立つ所だけを直す
+- **既存との互換は気にせずに直す**（12-27 にユーザが確認。利用者はユーザだけで、本格的にはまだ使っていない）。設定・コマンド・
+  出力・公開 crate の API を、互換のために残したり旧名を受け付けたりしない。直したほうがよい所はその Phase で直す。
+  `docs/content/reference/compatibility.md` の約束と食い違う変更をするときは、同じ PR でそのページも直す。変えた内容の記録
+  （リリースノート）と、誤った原稿・設定を知らせるエラーの文言は今までどおり書く
+- **Phase は 1 つずつ外せるようにする**（どれかを v0.25 に回しても、ほかの Phase が成り立つ）。mikan を変える作業は最後の
+  Phase にまとめ、検索 wasm の作り直しを 1 回にする
+- **新しい診断は `setoka check` を赤くしうる**（既存の原稿で新しく見つかる誤り）。非互換と注意に書き、docs と雛形の原稿で
+  誤検出が無いことを確かめる。`setoka lint` が評価しない診断は `rules::CHECK_ONLY` に足す
+
+### Phase の順序と理由
+
+| Phase | 中身 | 出力 | 判断点（着手時） |
+| --- | --- | --- | --- |
+| 116 性能 | 段階ごとの時間を測る・インクルードのあるページの本文もキャッシュする・E5 | 変えない | 時間の出し方・キャッシュの判定 |
+| 117 Mermaid の書き間違いの check | まず誤検出の率を測る。低ければ check の新しい診断にする | 診断が増える | 診断の名前と既定・誤検出が多いときの扱い |
+| 118 API 仕様の文書の中の参照 | 指す先の無い `$ref`・循環を check で報告する（amanatsu 0.3.0） | 診断が増える | 深刻度・循環を誤りにするか |
+| 119 hebesu の単独のコマンド | 表記ゆれを setoka 無しで検査する CLI | 変えない | crate の分け方・Markdown を読むか |
+| 120 検証の小さい穴 | 整形の冪等のコーパステスト・script の実行権限の検査・開発コンテナの道具 | 変えない | コーパスの作り方 |
+| 121 mikan と依存の追随（最後） | モデルの著作権表示・mikan の `cargo doc`・`cargo update`・検索 wasm の作り直し（1 回） | 通知と wasm | mikan の版 |
+
+- 出力を変えない 116 を先にし、診断を増やす 117・118 をその後にする。119・120 はほかと独立
+- 121 は最後にする（mikan の変更と `cargo update` をまとめて、検索 wasm を 1 回で作り直す。Unicode のデータを持つ依存が
+  上がったら `CACHE_FORMAT_VERSION` を上げる）
+
+### 入れないもの（v0.25 の候補）
+
+- 検証の穴: ci.yml のシェルの e2e を Windows でも動かす・CI の穴・長い関数（12-27 に v0.25 へ回すと確定）
+- 依存: walkdir 3 系への更新（12-27 に v0.25 へ回すと確定。下の「今後の候補」）
+- 検索の OPFS に古いモデルが残る件（PR #144 のレビューの参考の指摘）: 古い検索 wasm の移行は考えない（12-13 にユーザが決めた）
+- comrak 1.3 以降への更新: 上流の整形が直るまで 1.2.0 のまま（下の「解除の条件」）。上流への報告はしない（12-13 にユーザが決めた）
+
+### 解除の条件（v0.23 から持ち越した固定と除外）
+
+- **comrak の `=1.2.0`**: 上流の新しい版で、Phase 120 の整形のコーパステスト（冪等と HTML の同一）と、setoka-core の
+  `format_test` の日本語の強調・脚注のラベル・複数行の数式・情報文字列のテストが通ったら上げる。確かめるのは 121 の
+  `cargo update` の時（dependabot の ignore を外すかもそこで決める）
+- **DOMPurify の勧告 2 件の除外**（`scripts/vendor-advisories.sh`）: mermaid が DOMPurify 3.4.18 以降を中に入れた版を出したら
+  mermaid を上げて外す。確かめるのは deps.yml の週次の実行と 121
+
+### リリース判定
+
+- 116〜121 が ✅（外した Phase は、理由を書いて v0.25 の候補に移す）
+- 新しい診断（117・118）が docs と雛形の原稿で誤検出しない。`setoka check` の終了コードが docs と雛形で 0 のまま
+- v0.23.0 の setoka と今の setoka で docs と雛形のサイトの dist を比べ、差分がすべて意図した変化で、理由を記録している
+  （116・119・120 は差分が無い）
+- 性能の計測の結果（116）を記録している
+- ブラウザのテスト・test-cross（Windows・macOS）・docs ゲート・`docs_excerpt` が通る
+- `cargo update --dry-run` で更新が無く、dependabot の開いた PR が無く、cargo-deny と deps.yml が通る
+- 仮決めのままの判断点が無い
+- crates.io への公開は判定に入れない（非同期）
+
+### 非互換と注意に書く見込みのもの
+
+- `setoka check` に新しい診断が増える（117 の Mermaid の書き間違い・118 の API 仕様の参照）。既存の原稿で見つかると
+  終了コード 1 になる（抑制の書き方は今までの診断と同じ）
+- 本文のキャッシュの形式を変えれば（116）、最初のビルドが全ページを作り直す
+- amanatsu 0.3.0 は `check` の結果が増える（118）
+
+### ユーザの作業
+
+| 作業 | Phase | 時期 |
+| --- | --- | --- |
+| 計画の PR で内容を確かめる | — | 計画の PR のレビュー |
+| 各 Phase の判断点を決める | 116〜121 | 着手時 |
+| publish（amanatsu 0.3.0・hebesu の版・mikan 0.4.1 など） | 118・119・121 | それぞれのマージ後 |
+
+### 現状の確認（12-13。main 4b84b1f）
+
+- **性能**（開発コンテナ。Linux aarch64・12 コア・release ビルド）:
+  - docs（27 ページ）: 全部の作り直し 0.66〜0.87 秒・2 回目以降 0.47〜0.53 秒。2 回目以降でも 5 ページは本文のキャッシュを
+    使わない（`body_misses=5`。インクルードや API 仕様を参照するページ）。`build --watch` の 1 回分では、ページの描画が
+    約 210 ms で、ほぼすべてが `guide/code-and-math.md`（インクルードがあり毎回作り直す）。検索の索引は約 50 ms
+  - 500 ページの試験用のプロジェクト（1 ページに見出し 3・コード・表・本文 20 文）: 全部の作り直し 0.32 秒・2 回目以降
+    0.10〜0.18 秒・1 ページを変えて 0.14〜0.15 秒
+  - E5（静的ファイルの読み直し・原稿の sha256 の重複計算）は、この規模ではミリ秒の差
+- **Mermaid**: tankan は書き間違い（`Error::Parse`）と未対応（`UnsupportedDiagram` / `UnsupportedSyntax`）を分けて返す。
+  client 描画の図は今は build も check も何も言わない
+- **API 仕様**: 別ファイルへの `$ref` の読み込みとパースまでを check し、文書の中の参照（`#/components/schemas/Nope`）の
+  指す先の有無と循環は見ない（描画で注記になるだけ）
+- **hebesu**: ライブラリだけ（依存ゼロ。CI が package の manifest で縛る）。Markdown を読むには comrak が要る
+- **v0.23 で残った点**:
+  - 分かち書きのモデルの著作権表示: 同梱の `LICENSE-MIT` は許諾文だけで、著作権者（LegalForce, Inc.・LegalOn Technologies, Inc.）は
+    取得の script が写していない `LICENSE` にしかない。dist の `_search/THIRD-PARTY-LICENSES.txt` と mikan の crate に入っていない
+    （MIT は著作権表示を含めることを求める）
+  - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` が mikan で落ちる（crate の説明が非公開のモジュール
+    `engine`・`manifest`・`shard`・`tokenizer` へリンクしている 4 件）。CI では検査していない
+  - 整形の冪等を確かめるテストは、書いた例の数件だけ（v0.23 Phase 111 のレビューでは約 2 万件の入力で確かめられた）
+  - script の実行権限が外れても、その script を CI が実行するまで気付けない（v0.23 Phase 115）
+  - 開発コンテナに wasm-bindgen-cli（0.2.130 は musl 版が要る）・binaryen・C++ のコンパイラ（fuzz）が無い
+
+### 116 性能 ⬜
+
+**概要**: build と watch の段階ごとの時間を測れるようにし、今の値を記録する。測った結果でいちばん大きい所（インクルードの
+あるページの本文を毎回作り直す）を直し、E5 は小さい整理として片付ける。出力は変えない。
+
+- 現状: 上の「現状の確認」の性能
+- やること
+  - `-v` のログに段階ごとの時間（設定と原稿の読み込み・ページの描画・静的ファイル・検索の索引・llms）を出す
+  - インクルード（`file=`）と API 仕様のファイルを参照するページの本文も、参照先の中身のハッシュでキャッシュする（検索 tf の
+    `search_deps_sha256` と同じ考え方。参照先のハッシュを `source_sha256` に畳み込まない = CLAUDE.md の注意）
+  - E5: 原稿の sha256 を 1 ページ 1 回にする（`SourceHash` を渡す）。静的ファイルの読み直しを減らす
+  - docs・雛形・500 ページのプロジェクトで、全部の作り直し・2 回目以降・1 ページの変更・dev の 1 回の再ビルドの時間を測り、
+    ROADMAP と docs「ビルドの仕組み」に記録する（10-07 見直しの F5 の一部）
+- 判断点: 時間の出し方（`-v` のログ / 別のフラグ）/ インクルードのページのキャッシュの判定に何を入れるか
+- 非互換と注意: 本文のキャッシュの形式を変えれば `CACHE_FORMAT_VERSION` を上げる
+- 工数: 中
+
+### 117 Mermaid の書き間違いの check ⬜
+
+**概要**: client 描画の Mermaid の図を tankan で読み、書き間違い（`Error::Parse`）を `setoka check` の診断にする。tankan が
+未対応の書き方は報告しない。最初に誤検出の率を測り、高ければこの Phase を v0.25 の候補に戻す。
+
+- 現状: 下の「今後の候補」の「client 描画の Mermaid の書き間違いを check で報告する」
+- やること
+  - 誤検出の率を測る: mermaid 12 が受け付ける図（mermaid の docs の例・雛形・docs の図）を、tankan の `render_svg` に通し、
+    `Error::Parse` になる割合を数える（ブラウザで mermaid の `parse` が通ることも確かめる。Playwright が使える）
+  - 低ければ: setoka-render 側で client 描画の図を tankan に通し、`Error::Parse` を warning の診断にする（抑制できる）。
+    `rules::CHECK_ONLY` に足し、docs「診断ルール」に載せる
+  - 高ければ: 誤検出した書き方を tankan の未対応（`UnsupportedSyntax`）に分けるか、この Phase を外す
+- 判断点: 診断の名前と既定（warning で有効 / 無効）/ 誤検出の率の許容 / 外すかどうか
+- 非互換と注意: 既存の原稿で書き間違いが見つかると check が終了コード 1 になる
+- 工数: 中
+
+### 118 API 仕様の文書の中の参照 ⬜
+
+**概要**: OpenAPI / JSON Schema の文書の中の `$ref`（`#/components/schemas/…`）が指す先が無いことと、循環を、amanatsu の
+`check` と `setoka check` で報告する。
+
+- 現状: 下の「今後の候補」の「API 仕様の検査で文書の中の参照も見る」。今は描画で注記になるだけ
+- やること: amanatsu の `check` に参照の解決を足し、`spec-error` / `spec-warning` の診断にする（setoka-render の
+  `speccheck.rs`）。参照ファイルの上限に読めなかったファイルを数えるかも決める。amanatsu を 0.3.0 にする
+- 判断点: 指す先の無い参照を error にするか / 循環を誤りにするか（JSON Schema では再帰の定義は正しい書き方）
+- 非互換と注意: 既存の API 仕様で見つかると check が終了コード 1 になる / amanatsu 0.3.0 の `check` の結果が増える
+- 工数: 中
+
+### 119 hebesu の単独のコマンド ⬜
+
+**概要**: 日本語の表記ゆれの検査（hebesu）を、setoka を使わずに原稿やテキストへ実行できる CLI にする。
+
+- 現状: 下の「今後の候補」の「hebesu を単独のコマンドとして出す」。hebesu は依存ゼロのライブラリ
+- やること: 判断点で決めた形の CLI を作る（報告・自動の修正・用語辞書の設定ファイル・終了コード）。README と docs
+- 判断点: crate の分け方（hebesu に依存の無い bin を足して素のテキストだけを読む / 別の crate（例: hebesu-cli）にして comrak で
+  Markdown を読み、コードブロックと URL を除く）/ 用語辞書の書き方 / 版（hebesu 0.2.0 など）
+  - 別の crate にすると、公開する crate の一覧（docs「開発者向け」・CLAUDE.md・publish-crate スキル・ci.yml の package の
+    検査。`scripts/docs-gates.sh` が照合する）に足し、comrak の `=1.2.0` の固定も引き継ぐ
+- 非互換と注意: なし（新しいコマンド）
+- 工数: 中
+
+### 120 検証の小さい穴 ⬜
+
+**概要**: v0.23 の作業で見つかった、検証の小さい穴を埋める。出力は変えない。
+
+- やること
+  - 整形の冪等のコーパステスト: docs・雛形の原稿と、記法を組み合わせて作った入力で `format(format(x)) == format(x)` と、
+    整形の前後で HTML が同じことを確かめる（comrak の `=1.2.0` を外すときの関門にする）
+  - `scripts/*.sh` の実行権限を CI で確かめる（v0.23 Phase 115 で外れて deps のジョブで初めて気付いた）
+  - 開発コンテナに、検索 wasm の作り直しの道具（wasm-bindgen-cli の musl 版・binaryen）と fuzz の C++ のコンパイラを入れるか
+    決める（`.devcontainer/Dockerfile`）
+- 判断点: コーパスの作り方（固定の入力 / 決まった種で作る入力）と件数 / 開発コンテナに道具を入れるか
+- 工数: 小〜中
+
+### 121 mikan と依存の追随（最後） ⬜
+
+**概要**: mikan の変更と `cargo update` をまとめ、検索 wasm を 1 回で作り直す。分かち書きのモデルの著作権表示を直す。
+
+- やること
+  - 取得の script（`scripts/vendor-vaporetto-model.sh`）が、モデルのアーカイブの `LICENSE`（著作権者）も写し、mikan の crate と
+    `_search/THIRD-PARTY-LICENSES.txt` に載せる
+  - mikan の crate の説明の非公開のモジュールへのリンクを直し、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` を
+    CI で検査する
+  - `cargo update`（範囲内）。Unicode のデータを持つ依存が上がったら `CACHE_FORMAT_VERSION` を上げる（dependency-update
+    スキル）。comrak と DOMPurify の解除の条件（上）を確かめる
+  - 検索 wasm と通知を作り直す（1 回）。mikan を 0.4.1 にする
+- 判断点: mikan の版（0.4.1）/ comrak を上げるか（解除の条件を満たしたとき）
+- 非互換と注意: なし（通知と wasm だけ。依存の更新で出力が変われば書く）
+- 工数: 小〜中
 
 ## 今後の候補
 
@@ -68,15 +254,15 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
 
 ### その他の候補
 
-- **walkdir 3 系への更新**（v0.24 の候補。12-13 に dependabot の #138 を閉じて決めた）— walkdir 3.0.0（12-07）は作り直しの版で、
+- **walkdir 3 系への更新**（v0.25 の候補。v0.24 の計画で回した（12-27 に確定）。12-13 に dependabot の #138 を閉じて決めた）— walkdir 3.0.0（12-07）は作り直しの版で、
   ファイルの確認から使用までの間にディレクトリがリンクに差し替えられる問題（TOCTOU）への対策として、親ディレクトリの記述子からの
   相対で開くように書き直し、メタデータの型も std のものから walkdir 独自の型に変わった。setoka は原稿の走査（シンボリックリンクの
   区別を含む。`markdown_census`）・静的ファイルの走査（setoka-render の `assets.rs`）・kunenbo の孤児掃除（`orphans.rs`）に使うので、
   動作を確かめてから上げる。notify・rust-embed・syntect が walkdir 2 のままなので 2 と 3 が両方入る。kunenbo（公開済み）の版も決める。`dependabot.yml` で 3 以降を止めている
-- **hebesu を単独のコマンドとして出す**（v0.24 の候補。v0.22 Phase 104 で延期を決め、v0.23 の計画で v0.24 へ移した。11-30 に確定）— Markdown（や素のテキスト）を
+- **hebesu を単独のコマンドとして出す**（v0.24 Phase 119。v0.22 Phase 104 で延期を決め、v0.23 の計画で v0.24 へ移した。11-30 に確定）— Markdown（や素のテキスト）を
   読んで表記ゆれを報告・自動修正する CLI。Markdown を読むなら comrak に依存し、コードブロック・URL を除く決めごと
   （setoka-core の `extract_text_spans` と同じにするか）と、用語辞書の書き方（設定ファイル）を決める
-- **API 仕様の検査（`setoka check` / amanatsu の `check`）で文書の中の参照も見る**（v0.22 Phase 103 のレビューで
+- **API 仕様の検査（`setoka check` / amanatsu の `check`）で文書の中の参照も見る**（v0.24 Phase 118。v0.22 Phase 103 のレビューで
   分かった）— 今は別ファイルへの `$ref` の読み込みとパースまでで、`#/components/schemas/Nope` のように指す先が無い
   参照や循環は、描画で注記になるだけで check は何も言わない。足すと check の出力が増える（新しい診断）。参照ファイルの
   上限に読めなかったファイルも数えるか（今は読めたファイルだけ）も一緒に決める
@@ -84,13 +270,13 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
   `crates/mikan/clippy.toml` でワークスペースの `clippy.toml` の縛り（R8）を外している。vaporetto 0.7 への更新か mikan の版上げで
   wasm を作り直すときに、mikan の `lib.rs` に `#![cfg_attr(test, allow(clippy::disallowed_methods))]` を足して
   `crates/mikan/clippy.toml` を消す（src を変えるので wasm の作り直しと同じ PR にする）。mikan の publish より前に行う
-- **ci.yml のシェルの e2e を Windows でも動かす**（v0.24 の候補。v0.22 Phase 101 で延期を決め、v0.23 の計画で v0.24 へ移した。11-30 に確定）— 今の
+- **ci.yml のシェルの e2e を Windows でも動かす**（v0.25 の候補。v0.24 の計画で回した（12-27 に確定）。v0.22 Phase 101 で延期を決め、v0.23 の計画で v0.24 へ移した。11-30 に確定）— 今の
   Windows・macOS の CLI の確認は setoka-cli の結合テスト（`crates/setoka-cli/tests/`）だけで、ci.yml の e2e（bash。
   Linux だけ）が見ている build の報告・リンクの遮断・外部リンク検査などは Windows で動かしていない。パスと改行の
   違いで直す所が多い
   - あわせて、e2e を docs ゲート（`scripts/docs-gates.sh`）と同じくスクリプトにして、ci.yml と verify スキルから呼ぶか
     決める（v0.22 Phase 107 で延期した。verify スキルの 6 節は今も ci.yml の e2e の一部を手で写している）
-- **client 描画の Mermaid の書き間違いを check で報告する**（v0.24 の候補。v0.23 の計画で v0.24 へ移した（11-30 に確定）。setoka-core は tankan に依存できないので、検査は setoka-render 側に置き `rules::CHECK_ONLY` に足す。mermaid の版の判断（v0.23 Phase 115）の後）（v0.19 Phase 85 から移した）— 今は
+- **client 描画の Mermaid の書き間違いを check で報告する**（v0.24 Phase 117。v0.23 の計画で v0.24 へ移した（11-30 に確定）。setoka-core は tankan に依存できないので、検査は setoka-render 側に置き `rules::CHECK_ONLY` に足す。mermaid の版の判断（v0.23 Phase 115）の後）（v0.19 Phase 85 から移した）— 今は
   既定の client では build も check も何も言わない。tankan のパースだけ通し、未対応
   （`is_unsupported`）以外の構文エラーを抑制できる warning で報告する案。tankan が未対応の
   書き方を誤りとして報告しないよう、切り分け方を決めてから扱う
@@ -171,7 +357,7 @@ v0.10.1 レビューの 1 つは中身ごと、10-04 見直しと 10-07 見直�
   - ⬜ **E1 公開 crate（tankan / mikan）の semver 上の危うさ**（工数: 小〜中）
   - ~~**E3 大事な経路のテストが無い**~~ → v0.22 Phase 101
   - ~~**E4 rel を `/` 区切りにする変換が `rel_to_slash` の外に 8 か所ある**~~ → v0.23 Phase 110（12-06。8 か所とも `rel_to_slash` に替えた）
-  - ⬜ **E5 静的ファイルを毎回全バイト読み、ページの sha256 を 1 ページ 4 回計算する**（v0.24 の候補。v0.23 の計画で v0.24 へ移した。11-30 に確定）
+  - ⬜ **E5 静的ファイルを毎回全バイト読み、ページの sha256 を 1 ページ 4 回計算する**（v0.24 Phase 116。v0.23 の計画で v0.24 へ移した。11-30 に確定）
   - ~~**E6 ブラウザ側に自動の検証が無い**~~ → v0.22 Phase 100
   - ⬜ **F2 判断点が応答の無いまま推奨案で出荷されている**（工数: 小）
   - ⬜ **F3 レビューの記録が GitHub に残らない**（工数: 小）
