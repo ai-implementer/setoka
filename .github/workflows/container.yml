@@ -40,6 +40,9 @@ jobs:
             rustup target list --installed | grep -q wasm32-unknown-unknown
             node --version
             npm --version
+            # Claude Code の sandbox が使う（無いとユーザ設定によっては起動しない。README.md「落とし穴」）
+            command -v bwrap
+            command -v socat
           '
 
       # post-create.sh の冪等性（コンテナ内で 2 回実行しても失敗しない）
