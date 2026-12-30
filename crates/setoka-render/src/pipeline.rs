@@ -6,6 +6,7 @@
 //! 直列のまま = インクリメンタルビルドの層構造は不変
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use minijinja::context;
 use minijinja::value::Serde;
@@ -21,7 +22,7 @@ use crate::assets;
 use crate::context::{NavCtx, NavOrder, NavTrails, PageCtx, SiteCtx, build_breadcrumbs};
 use crate::error::RenderError;
 use crate::shared::RenderShared;
-use crate::urls::UrlResolver;
+use crate::urls::{PageUrls, UrlResolver};
 
 /// サイト単位の生成物（[`SiteOutput`]）を今回出すかの入力を、設定と実行の文脈から作る。
 ///
@@ -163,7 +164,19 @@ fn site_link_url(resolver: &UrlResolver, url: &str) -> String {
     }
 }
 
-pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
+/// [`render_site`] の段階ごとの時間（`setoka build -v` のログ用。v0.24 Phase 116）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RenderTimes {
+    /// ページの描画と書き出し
+    pub pages: Duration,
+    /// llms.txt / llms-full.txt
+    pub llms: Duration,
+    /// テーマの資産・同伴アセット・`public/`・リダイレクト・404・sitemap
+    pub files: Duration,
+}
+
+pub fn render_site(params: &RenderParams) -> Result<RenderTimes, RenderError> {
+    let started = Instant::now();
     let rc = params.config;
     let cfg = &rc.config;
     let output_dir = &rc.output_dir;
@@ -325,7 +338,7 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
             // 進捗の 1 ページ 1 行はここで出す（並列ループ内なので行順は非決定。
             // 成果物のバイト同一性には関与しない）
             let (body, mermaid_fallback, reading) =
-                match ctx.cache.and_then(|c| c.body(&page.rel, &page.source)) {
+                match ctx.cache.and_then(|c| c.body(&page.rel, &page.source_hash, Some(&rc.root))) {
                     Some(cached) => {
                         tracing::info!(page = %page.rel.display(), "レンダ（キャッシュ）");
                         (cached.html, cached.mermaid_fallback, cached.reading)
@@ -333,24 +346,32 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
                     None => {
                         tracing::info!(page = %page.rel.display(), "レンダ");
                         let renderer = shared.highlighter.page_renderer().for_page(&page.rel);
+                        let urls = PageUrls::new(&resolver);
                         let rendered = setoka_core::render_body_html(
                             page,
                             &md_opts,
                             &renderer,
-                            &resolver,
+                            &urls,
                             Some(&rc.root),
                         )?;
                         let fallback = renderer.mermaid_fallback_occurred();
-                        // 外部ファイル参照を使ったページはキャッシュしない: ページ source が
-                        // 変わらなくても参照先の変更を次ビルドで反映するため、毎回レンダリング
-                        // する。コード引用・仕様の file: は renderer 側のフラグ、Markdown 断片
-                        // （```include）は core 展開なので used_fragment 側が担う（片方だけ
-                        // 見ると v15 の「誤ってキャッシュに載る」事故が再演する）
-                        let cacheable = !renderer.external_deps_used() && !rendered.used_fragment;
-                        if let (Some(cache), true) = (ctx.cache, cacheable) {
+                        // 読んだ外部ファイルを添えてキャッシュする（次のビルドで中身を比べる）。
+                        // コード引用・仕様のファイルは renderer、Markdown 断片（```include）は core が
+                        // 記録するので、必ず合わせて見る（片方だけだと参照先を変えても古い本文が残る）。
+                        // 次のページはキャッシュせず、毎回描画する:
+                        // - 読めない参照がある（ファイルを置けば反映される）
+                        // - 外部ファイルを読み、警告が出た（コードブロックの警告は renderer、リンク切れは
+                        //   urls が覚える。描画中に警告を出すコードを足したら、必ずここで見る。原因が原稿の外にあることが多く、
+                        //   キャッシュすると 2 回目から黙る）
+                        let mut deps = rendered.file_deps;
+                        deps.merge(renderer.file_deps());
+                        let silent = deps.is_empty() || !(renderer.warned() || urls.warned());
+                        let key = deps.into_cache_key().filter(|_| silent);
+                        if let (Some(cache), Some(deps)) = (ctx.cache, key) {
                             cache.store_body(
                                 &page.rel,
-                                &page.source,
+                                &page.source_hash,
+                                deps,
                                 CachedBody {
                                     html: rendered.html.clone(),
                                     mermaid_fallback: fallback,
@@ -439,6 +460,8 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
             Ok(())
         })?;
 
+    let pages = started.elapsed();
+
     // エイリアス（frontmatter aliases）→ 旧 URL へのリダイレクト HTML（直列部）。
     // 出力はマニフェストに記録されるため、エイリアス削除時は孤児掃除で自動的に消える。
     // 衝突は冒頭の validate_aliases で除外済み = ここで実ページを上書きすることはない
@@ -510,7 +533,9 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
 
     // llms.txt / llms-full.txt（copy_public より前 = ユーザが public/llms.txt を
     // 置いた場合はそちらが上書きして優先される。テーマ上書きと同じ思想）
+    let llms_started = Instant::now();
     crate::llms::write_llms_files(rc, params.site, output_dir, ctx, &switches)?;
+    let llms = llms_started.elapsed();
 
     // sitemap.xml（copy_public より前 = `public/sitemap.xml` を置けばそちらが優先）。
     // `<loc>` は絶対 URL が仕様のため、baseUrl がフル URL のときだけ生成する。
@@ -564,5 +589,9 @@ pub fn render_site(params: &RenderParams) -> Result<(), RenderError> {
         out = %output_dir.display(),
         "ビルド完了"
     );
-    Ok(())
+    Ok(RenderTimes {
+        pages,
+        llms,
+        files: started.elapsed().saturating_sub(pages + llms),
+    })
 }

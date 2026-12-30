@@ -15,7 +15,7 @@
 //! 不整合・破損は常に「キャッシュなし = フルビルド」へ縮退する。
 //! `.setoka/cache/` の削除はいつでも安全。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -101,7 +101,9 @@ use crate::urlpath::rel_to_slash;
 ///   見出しの id に残す文字を決める finl_unicode 1.4.0 → 1.5.1 で、Unicode 18 で割り当てられた文字（U+1B123 など）が
 ///   id に残るようになり、続く同じ名前の見出しの番号もずれる。ほかに unicode-segmentation 1.14.0（分かち書きの前処理）と
 ///   regex-syntax 0.8.12（ハイライト）も上がった。試験用のプロジェクトに U+1B123 の見出しを足した（PR #148 のレビュー指摘）
-pub const CACHE_FORMAT_VERSION: u32 = 37;
+/// - v38: 外部ファイルを読むページ（コード引用・Markdown 断片・仕様ファイル）の本文 HTML もキャッシュし、読んだ
+///   ファイルの SHA-256 を `bodyDeps` に持つ（v0.24 Phase 116）。本文の生成の規則は変わらない
+pub const CACHE_FORMAT_VERSION: u32 = 38;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -114,8 +116,8 @@ pub const CACHE_FORMAT_VERSION: u32 = 37;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    37,
-    "c273f395ed963713f10921e187b4273bcd238c3e4273dc7bba36ab56a205c30d",
+    38,
+    "1efe94c97747633a11ddc1cdcfc5fc8b11ef68c56f3333112d89491205d92f59",
 );
 
 /// パス1（extract_meta）の結果
@@ -139,7 +141,7 @@ pub struct CachedBody {
     /// mermaid SSR がフォールバックしたか（mermaid.js 読込要否の判定に使う）
     pub mermaid_fallback: bool,
     /// 本文の分量（読了時間・文字数）。Markdown 断片を展開した後で数えた値。
-    /// 断片を使うページは本文ごとキャッシュしないので、参照先の編集でも古くならない
+    /// 断片が変われば本文ごと作り直す（`PageCacheEntry::body_deps`）ので、参照先の編集でも古くならない
     pub reading: crate::model::ReadingStats,
 }
 
@@ -170,9 +172,14 @@ pub struct PageCacheEntry {
     /// content 相対パス（デバッグ用に平文で保持）
     pub rel: String,
     /// ページキー: sha256(source)
-    pub source_sha256: String,
+    pub source_sha256: SourceHash,
     pub meta: Option<CachedMeta>,
     pub body: Option<CachedBody>,
+    /// 本文 HTML を作るときに読んだ外部ファイル（コード引用・Markdown 断片・仕様ファイルと、その中の
+    /// ファイル `$ref`）のパスと SHA-256（v0.24 Phase 116）。1 つでも変わったか読めなければ本文を使わない。
+    /// 下の `search_deps_sha256` と同じ理由で `source_sha256` へ畳み込まない
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub body_deps: BTreeMap<String, SourceHash>,
     pub search: Option<Vec<CachedSection>>,
     /// 検索 tf が依存する外部ファイル（`file=` の参照先）の内容ハッシュ。
     /// コード引用は `search.index_code` 有効時のみ、Markdown 断片（```include）は
@@ -312,7 +319,7 @@ impl BuildCache {
         let hit = inner
             .pages
             .get(&rel)
-            .filter(|s| s.entry.source_sha256 == hash.as_str())
+            .filter(|s| s.entry.source_sha256 == *hash)
             .and_then(|s| s.entry.meta.clone());
         if hit.is_some() {
             inner.stats.meta_hits += 1;
@@ -324,16 +331,31 @@ impl BuildCache {
         self.store(&rel_to_slash(rel), hash, |entry| entry.meta = Some(meta));
     }
 
-    pub fn body(&self, rel: &Path, source: &str) -> Option<CachedBody> {
+    /// 本文 HTML のキャッシュ。描画のときに外部ファイルを読んだページは、`project_root` からそのファイルを
+    /// 読み直し、すべて同じ中身のときだけ返す
+    pub fn body(
+        &self,
+        rel: &Path,
+        hash: &SourceHash,
+        project_root: Option<&Path>,
+    ) -> Option<CachedBody> {
         let rel = rel_to_slash(rel);
-        let hash = SourceHash::of(source);
+        let found = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.touched.insert(rel.clone());
+            inner
+                .pages
+                .get(&rel)
+                .filter(|s| s.entry.source_sha256 == *hash)
+                .and_then(|s| Some((s.entry.body.clone()?, s.entry.body_deps.clone())))
+        };
+        // ファイルの読み込みはロックの外で行う（ほかのページの描画を待たせない）
+        let hit = found.and_then(|(body, deps)| {
+            let fresh = deps.is_empty()
+                || project_root.is_some_and(|root| crate::include::files_unchanged(root, &deps));
+            fresh.then_some(body)
+        });
         let mut inner = self.inner.lock().unwrap();
-        inner.touched.insert(rel.clone());
-        let hit = inner
-            .pages
-            .get(&rel)
-            .filter(|s| s.entry.source_sha256 == hash.as_str())
-            .and_then(|s| s.entry.body.clone());
         if hit.is_some() {
             inner.stats.body_hits += 1;
         } else {
@@ -342,9 +364,17 @@ impl BuildCache {
         hit
     }
 
-    pub fn store_body(&self, rel: &Path, source: &str, body: CachedBody) {
-        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
-            entry.body = Some(body)
+    /// `deps` は描画のときに読んだ外部ファイル（[`crate::FileDeps::into_cache_key`]）
+    pub fn store_body(
+        &self,
+        rel: &Path,
+        hash: &SourceHash,
+        deps: BTreeMap<String, SourceHash>,
+        body: CachedBody,
+    ) {
+        self.store(&rel_to_slash(rel), hash, |entry| {
+            entry.body = Some(body);
+            entry.body_deps = deps;
         });
     }
 
@@ -353,19 +383,17 @@ impl BuildCache {
     pub fn search(
         &self,
         rel: &Path,
-        source: &str,
+        hash: &SourceHash,
         deps_hash: Option<&str>,
     ) -> Option<Vec<CachedSection>> {
         let rel = rel_to_slash(rel);
-        let hash = SourceHash::of(source);
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.clone());
         let hit = inner
             .pages
             .get(&rel)
             .filter(|s| {
-                s.entry.source_sha256 == hash.as_str()
-                    && s.entry.search_deps_sha256.as_deref() == deps_hash
+                s.entry.source_sha256 == *hash && s.entry.search_deps_sha256.as_deref() == deps_hash
             })
             .and_then(|s| s.entry.search.clone());
         match hit.is_some() {
@@ -378,26 +406,25 @@ impl BuildCache {
     pub fn store_search(
         &self,
         rel: &Path,
-        source: &str,
+        hash: &SourceHash,
         deps_hash: Option<&str>,
         sections: Vec<CachedSection>,
     ) {
         let deps = deps_hash.map(str::to_string);
-        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
+        self.store(&rel_to_slash(rel), hash, |entry| {
             entry.search = Some(sections);
             entry.search_deps_sha256 = deps;
         });
     }
 
-    pub fn llms(&self, rel: &Path, source: &str) -> Option<String> {
+    pub fn llms(&self, rel: &Path, hash: &SourceHash) -> Option<String> {
         let rel = rel_to_slash(rel);
-        let hash = SourceHash::of(source);
         let mut inner = self.inner.lock().unwrap();
         inner.touched.insert(rel.clone());
         let hit = inner
             .pages
             .get(&rel)
-            .filter(|s| s.entry.source_sha256 == hash.as_str())
+            .filter(|s| s.entry.source_sha256 == *hash)
             .and_then(|s| s.entry.llms.clone());
         if hit.is_some() {
             inner.stats.llms_hits += 1;
@@ -405,8 +432,8 @@ impl BuildCache {
         hit
     }
 
-    pub fn store_llms(&self, rel: &Path, source: &str, normalized: String) {
-        self.store(&rel_to_slash(rel), &SourceHash::of(source), |entry| {
+    pub fn store_llms(&self, rel: &Path, hash: &SourceHash, normalized: String) {
+        self.store(&rel_to_slash(rel), hash, |entry| {
             entry.llms = Some(normalized)
         });
     }
@@ -422,21 +449,23 @@ impl BuildCache {
             .or_insert_with(|| PageState {
                 entry: PageCacheEntry {
                     rel: rel.to_string(),
-                    source_sha256: hash.as_str().to_string(),
+                    source_sha256: hash.clone(),
                     meta: None,
                     body: None,
+                    body_deps: BTreeMap::new(),
                     search: None,
                     search_deps_sha256: None,
                     llms: None,
                 },
                 dirty: true,
             });
-        if state.entry.source_sha256 != hash.as_str() {
+        if state.entry.source_sha256 != *hash {
             state.entry = PageCacheEntry {
                 rel: rel.to_string(),
-                source_sha256: hash.as_str().to_string(),
+                source_sha256: hash.clone(),
                 meta: None,
                 body: None,
+                body_deps: BTreeMap::new(),
                 search: None,
                 search_deps_sha256: None,
                 llms: None,
@@ -509,20 +538,18 @@ impl BuildCache {
     }
 }
 
-/// 原稿の SHA-256（hex）。キャッシュのエントリが今の原稿から作ったものかの照合に使う。
+/// 原稿（と描画のときに読んだ外部ファイル）の SHA-256（hex）。キャッシュのエントリが今の中身から
+/// 作ったものかの照合に使う。原稿の分はページを読み込むときに 1 回だけ計算し、[`crate::Page::source_hash`] に持つ。
 /// ページのパス（キャッシュのキー）と取り違えないよう型を分けている（10-12 レビューの R10。
 /// v0.23 Phase 110 までは `meta(&str, &str)` で、2 つの文字列を入れ替えてもコンパイルが通った）
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct SourceHash(String);
 
 impl SourceHash {
     /// 原稿の本文から作る
     pub fn of(source: &str) -> Self {
         Self(sha256_hex(source.as_bytes()))
-    }
-
-    fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -538,6 +565,10 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    fn src(source: &str) -> SourceHash {
+        SourceHash::of(source)
+    }
+
     fn body(html: &str) -> CachedBody {
         CachedBody {
             html: html.to_string(),
@@ -551,12 +582,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
         cache.set_routes_key("r1".to_string());
-        cache.store_body(Path::new("guide/a.md"), "src", body("<p>a</p>"));
+        cache.store_body(
+            Path::new("guide/a.md"),
+            &src("src"),
+            BTreeMap::new(),
+            body("<p>a</p>"),
+        );
         cache.save().unwrap();
 
         let cache2 = BuildCache::load(dir.path(), "env1");
         cache2.set_routes_key("r1".to_string());
-        let hit = cache2.body(Path::new("guide/a.md"), "src");
+        let hit = cache2.body(Path::new("guide/a.md"), &src("src"), None);
         assert_eq!(hit.unwrap().html, "<p>a</p>");
     }
 
@@ -564,11 +600,11 @@ mod tests {
     fn env_key_不一致は空キャッシュとして開始() {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        cache.store_body(Path::new("a.md"), "src", body("x"));
+        cache.store_body(Path::new("a.md"), &src("src"), BTreeMap::new(), body("x"));
         cache.save().unwrap();
 
         let cache2 = BuildCache::load(dir.path(), "env2");
-        assert!(cache2.body(Path::new("a.md"), "src").is_none());
+        assert!(cache2.body(Path::new("a.md"), &src("src"), None).is_none());
     }
 
     #[test]
@@ -576,44 +612,56 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
         cache.set_routes_key("r1".to_string());
-        cache.store_body(Path::new("a.md"), "src", body("x"));
-        cache.store_llms(Path::new("a.md"), "src", "md".to_string());
+        cache.store_body(Path::new("a.md"), &src("src"), BTreeMap::new(), body("x"));
+        cache.store_llms(Path::new("a.md"), &src("src"), "md".to_string());
         cache.save().unwrap();
 
         let cache2 = BuildCache::load(dir.path(), "env1");
         cache2.set_routes_key("r2".to_string()); // ページ追加/削除相当
-        assert!(cache2.body(Path::new("a.md"), "src").is_none());
-        assert_eq!(cache2.llms(Path::new("a.md"), "src").as_deref(), Some("md"));
+        assert!(cache2.body(Path::new("a.md"), &src("src"), None).is_none());
+        assert_eq!(
+            cache2.llms(Path::new("a.md"), &src("src")).as_deref(),
+            Some("md")
+        );
     }
 
     #[test]
     fn source_変更は全派生物を巻き添えにする() {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        cache.store_body(Path::new("a.md"), "v1", body("x"));
-        cache.store_llms(Path::new("a.md"), "v1", "md".to_string());
+        cache.store_body(Path::new("a.md"), &src("v1"), BTreeMap::new(), body("x"));
+        cache.store_llms(Path::new("a.md"), &src("v1"), "md".to_string());
         // source が変わって body だけ新しく入った → llms は旧 source の値を返さない
-        cache.store_body(Path::new("a.md"), "v2", body("y"));
-        assert!(cache.llms(Path::new("a.md"), "v2").is_none());
+        cache.store_body(Path::new("a.md"), &src("v2"), BTreeMap::new(), body("y"));
+        assert!(cache.llms(Path::new("a.md"), &src("v2")).is_none());
     }
 
     #[test]
     fn touched_外のエントリは_save_で_purge_される() {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        cache.store_body(Path::new("a.md"), "src", body("x"));
-        cache.store_body(Path::new("deleted.md"), "src", body("y"));
+        cache.store_body(Path::new("a.md"), &src("src"), BTreeMap::new(), body("x"));
+        cache.store_body(
+            Path::new("deleted.md"),
+            &src("src"),
+            BTreeMap::new(),
+            body("y"),
+        );
         cache.save().unwrap();
 
         let cache2 = BuildCache::load(dir.path(), "env1");
         cache2.begin_build();
         // a.md だけ touch（deleted.md は走査に現れなかった想定）
-        let _ = cache2.body(Path::new("a.md"), "src");
+        let _ = cache2.body(Path::new("a.md"), &src("src"), None);
         cache2.save().unwrap();
 
         let cache3 = BuildCache::load(dir.path(), "env1");
-        assert!(cache3.body(Path::new("a.md"), "src").is_some());
-        assert!(cache3.body(Path::new("deleted.md"), "src").is_none());
+        assert!(cache3.body(Path::new("a.md"), &src("src"), None).is_some());
+        assert!(
+            cache3
+                .body(Path::new("deleted.md"), &src("src"), None)
+                .is_none()
+        );
     }
 
     /// `pages/` に置かれた要らないリンクは、リンク自体を消す。残すと、同じパスの原稿を戻したときに
@@ -626,7 +674,7 @@ mod tests {
         let target = outside.path().join("keep.json");
         fs::write(&target, b"keep").unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        cache.store_body(Path::new("a.md"), "src", body("x"));
+        cache.store_body(Path::new("a.md"), &src("src"), BTreeMap::new(), body("x"));
         cache.save().unwrap();
         let link = dir
             .path()
@@ -636,13 +684,18 @@ mod tests {
 
         let cache2 = BuildCache::load(dir.path(), "env1");
         cache2.begin_build();
-        let _ = cache2.body(Path::new("a.md"), "src");
+        let _ = cache2.body(Path::new("a.md"), &src("src"), None);
         cache2.save().unwrap();
         assert!(link.symlink_metadata().is_err(), "リンクは消える");
         assert_eq!(fs::read(&target).unwrap(), b"keep", "リンク先は残る");
 
         let cache3 = BuildCache::load(dir.path(), "env1");
-        cache3.store_body(Path::new("restored.md"), "src", body("y"));
+        cache3.store_body(
+            Path::new("restored.md"),
+            &src("src"),
+            BTreeMap::new(),
+            body("y"),
+        );
         cache3.save().unwrap();
     }
 
@@ -651,16 +704,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("global.json"), b"{ broken").unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        assert!(cache.body(Path::new("a.md"), "src").is_none());
+        assert!(cache.body(Path::new("a.md"), &src("src"), None).is_none());
     }
 
     #[test]
     fn stats_はヒットとミスを数える() {
         let dir = tempfile::tempdir().unwrap();
         let cache = BuildCache::load(dir.path(), "env1");
-        let _ = cache.body(Path::new("a.md"), "src"); // miss
-        cache.store_body(Path::new("a.md"), "src", body("x"));
-        let _ = cache.body(Path::new("a.md"), "src"); // hit
+        let _ = cache.body(Path::new("a.md"), &src("src"), None); // miss
+        cache.store_body(Path::new("a.md"), &src("src"), BTreeMap::new(), body("x"));
+        let _ = cache.body(Path::new("a.md"), &src("src"), None); // hit
         let stats = cache.stats();
         assert_eq!(stats.body_misses, 1);
         assert_eq!(stats.body_hits, 1);

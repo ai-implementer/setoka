@@ -23,20 +23,22 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, Options, parse_document};
 
 use crate::MarkdownOptions;
+use crate::include::FileDeps;
 use crate::markdown::fence::{IncludeSpec, fence_lang, parse_fence_info};
 use crate::markdown::{crossref, escape_html, replace_with_html};
 
 /// 本文の ` ```include ` フェンスを断片の中身へ展開する（同じ arena でパースして、
 /// フェンスの位置へ移す）。読めないときはエラーボックスに差し替える（ビルドは止めない）。
 ///
-/// 断片を参照したか（= 本文キャッシュ非対象の印）を返す。解決の成否に依らず立てる
-/// （参照先が後から現れたときも再描画が要るため）。`file=` の無いフェンスは参照に数えない
+/// 読んだファイルは `deps` に記録する（本文のキャッシュの判定に使う。読めなかった参照も記録に残り、
+/// そのページはキャッシュしない）。`file=` の無いフェンスは参照に数えない
 pub(crate) fn expand_all<'a>(
     arena: &'a Arena<'a>,
     root: &'a AstNode<'a>,
     options: &Options<'_>,
     project_root: Option<&Path>,
-) -> bool {
+    deps: &mut FileDeps,
+) {
     let targets: Vec<(&AstNode, Option<IncludeSpec>)> = root
         .descendants()
         .filter_map(|node| {
@@ -52,19 +54,18 @@ pub(crate) fn expand_all<'a>(
             Some((node, parse_fence_info(&cb.info).1.include))
         })
         .collect();
-    let mut used = false;
     for (node, spec) in targets {
         let Some(spec) = spec else {
             // file= の無い ```include はエラーボックス（lint も警告する）
             replace_with_html(node, error_box("file= がありません", ""));
             continue;
         };
-        used = true;
         let text = match project_root {
             None => {
+                deps.mark_incomplete();
                 Err("このビルドではファイル参照が使えません（基準ディレクトリ未設定）".to_string())
             }
-            Some(root) => crate::include::resolve_include(root, &spec),
+            Some(root) => deps.read_include(root, &spec),
         };
         match text {
             Err(message) => replace_with_html(node, error_box(&message, &spec.path)),
@@ -85,7 +86,6 @@ pub(crate) fn expand_all<'a>(
             }
         }
     }
-    used
 }
 
 /// 断片インクルードのフェンス言語トークン。

@@ -7,6 +7,10 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
 use common::Project;
 
 #[test]
@@ -127,4 +131,184 @@ fn build_drafts_は_draft_のページも出し_外して作り直すと消え�
     project.run(&["build"]).expect(0);
     assert!(!project.exists("dist/wip/index.html"));
     assert!(project.exists("dist/index.html"));
+}
+
+/// dist の中身（相対パス → バイト列）
+fn dist_files(project: &Project) -> BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &Path, base: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, base, out);
+            } else {
+                let rel = path.strip_prefix(base).unwrap().display().to_string();
+                out.insert(rel, fs::read(&path).unwrap());
+            }
+        }
+    }
+    let dist = project.path("dist");
+    let mut out = BTreeMap::new();
+    walk(&dist, &dist, &mut out);
+    out
+}
+
+/// 本文 HTML のキャッシュは、描画のときに読んだ外部ファイルが変わったら使わない（v0.24 Phase 116）。
+/// 参照先だけを変える・消す・戻す・参照を増減する、のどの後でも、通常の再ビルドの dist が `--force` と
+/// 1 バイトも違わない
+#[test]
+fn 参照先だけを変えた再ビルドは_force_と同じ出力になる() {
+    let project = Project::new();
+    let spec = |title: &str, reference: &str| {
+        format!(
+            "openapi: 3.0.3\ninfo:\n  title: {title}\n  version: '1'\npaths:\n  /u:\n    get:\n      \
+             responses:\n        '200':\n          description: ok\n          content:\n            \
+             application/json:\n              schema:\n                $ref: '{reference}'\n"
+        )
+    };
+    let user = |text: &str| {
+        format!(
+            "User:\n  type: object\n  properties:\n    name:\n      $ref: 'name.yaml#/Name'\n    \
+             note:\n      type: string\n      description: {text}\n"
+        )
+    };
+    let name = |text: &str| format!("Name:\n  type: string\n  description: {text}\n");
+    let extra = |text: &str| format!("Extra:\n  type: string\n  description: {text}\n");
+    project.write("src/a.rs", "fn one() {}\nfn two() {}\n");
+    project.write("snippets/note.md", "断片その一\n");
+    project.write(
+        "specs/api.yaml",
+        &spec("仕様その一", "schemas/user.yaml#/User"),
+    );
+    project.write("specs/schemas/user.yaml", &user("説明その一"));
+    project.write("specs/schemas/name.yaml", &name("名前その一"));
+    project.write(
+        "content/code.md",
+        "# コード\n\n```rust file=\"src/a.rs\" lines=1\n```\n",
+    );
+    project.write(
+        "content/fragment.md",
+        "# 断片\n\n```include file=\"snippets/note.md\"\n```\n",
+    );
+    project.write(
+        "content/api.md",
+        "# 仕様\n\n```openapi\nfile: specs/api.yaml\n```\n",
+    );
+    let inline = spec("原稿の中の仕様", "specs/schemas/user.yaml#/User");
+    project.write(
+        "content/inline.md",
+        &format!("# 直書き\n\n```openapi\n{inline}```\n"),
+    );
+    project.run(&["build"]).expect(0);
+
+    // 1 つ変えるたびに、通常の再ビルドと --force の dist を比べる
+    let check = |what: &str, page: &str, expected: &str| {
+        project.run(&["build"]).expect(0);
+        let incremental = dist_files(&project);
+        let html = project.read(&format!("dist/{page}/index.html"));
+        assert!(
+            html.contains(expected),
+            "{what}: {page} に「{expected}」が無い"
+        );
+        project.run(&["build", "--force"]).expect(0);
+        let forced = dist_files(&project);
+        let differ: Vec<_> = incremental
+            .keys()
+            .chain(forced.keys())
+            .filter(|rel| incremental.get(*rel) != forced.get(*rel))
+            .collect();
+        assert!(differ.is_empty(), "{what}: --force と違う: {differ:?}");
+    };
+
+    project.write("src/a.rs", "fn first() {}\nfn two() {}\n");
+    check("コード引用の参照先", "code", "first");
+    project.write("snippets/note.md", "断片その二\n");
+    check("断片の参照先", "fragment", "断片その二");
+    project.write(
+        "specs/api.yaml",
+        &spec("仕様その二", "schemas/user.yaml#/User"),
+    );
+    check("仕様の file:", "api", "仕様その二");
+    project.write("specs/schemas/user.yaml", &user("説明その二"));
+    check("仕様の中の $ref", "api", "説明その二");
+    project.write("specs/schemas/user.yaml", &user("説明その三"));
+    check("原稿に書いた仕様の $ref", "inline", "説明その三");
+    project.write("specs/schemas/name.yaml", &name("名前その二"));
+    check("$ref の先のファイルの $ref", "api", "名前その二");
+    project.write("specs/schemas/name.yaml", &name("名前その三"));
+    check("原稿に書いた仕様の、先の先の $ref", "inline", "名前その三");
+
+    // 消すとエラーの表示になり、戻すと元の表示に戻る
+    for (rel, page) in [
+        ("src/a.rs", "code"),
+        ("snippets/note.md", "fragment"),
+        ("specs/api.yaml", "api"),
+        ("specs/schemas/name.yaml", "inline"),
+    ] {
+        let html = || project.read(&format!("dist/{page}/index.html"));
+        let (text, before) = (project.read(rel), html());
+        fs::remove_file(project.path(rel)).unwrap();
+        check(&format!("{rel} を消した"), page, "");
+        assert_ne!(before, html(), "{rel} を消しても {page} が変わらない");
+        project.write(rel, &text);
+        check(&format!("{rel} を戻した"), page, "");
+        assert_eq!(before, html(), "{rel} を戻しても {page} が戻らない");
+    }
+
+    // 参照先のファイルが、別のファイルを新しく参照する・参照をやめる
+    project.write("specs/schemas/extra.yaml", &extra("追加その一"));
+    project.write(
+        "specs/api.yaml",
+        &spec("仕様その三", "schemas/extra.yaml#/Extra"),
+    );
+    check("参照先を増やした", "api", "追加その一");
+    project.write("specs/schemas/extra.yaml", &extra("追加その二"));
+    check("増えた参照先を変えた", "api", "追加その二");
+    project.write(
+        "specs/api.yaml",
+        "openapi: 3.0.3\ninfo:\n  title: 参照なし\n  version: '1'\npaths: {}\n",
+    );
+    check("参照をやめた", "api", "参照なし");
+    fs::remove_file(project.path("specs/schemas/extra.yaml")).unwrap();
+    check("使わなくなったファイルを消した", "api", "参照なし");
+}
+
+/// 読めない参照の警告は、キャッシュのある 2 回目以降のビルドでも出る。`-v` は段階ごとの時間も出す
+#[test]
+fn 読めない参照の警告は_2_回目のビルドでも出る() {
+    let project = Project::new();
+    project.write(
+        "content/code.md",
+        "# コード\n\n```rust file=\"src/missing.rs\"\n```\n",
+    );
+    for turn in 1..=2 {
+        let run = project.run(&["build", "-v"]).expect(0);
+        assert!(
+            run.stderr
+                .contains("参照ファイル src/missing.rs を読めません"),
+            "{turn} 回目: {}",
+            run.stderr
+        );
+        assert!(run.stderr.contains("段階ごとの時間"), "{}", run.stderr);
+    }
+}
+
+/// 取り込んだ Markdown 断片の中のリンク切れの警告は、2 回目以降のビルドでも出る（外部ファイルを読むページも
+/// 本文をキャッシュするようにしたとき、2 回目から黙っていた。PR #154 のレビュー指摘）
+#[test]
+fn 断片の中のリンク切れの警告は_2_回目のビルドでも出る() {
+    let project = Project::new();
+    project.write("snippets/note.md", "[無いページ](missing.md)\n");
+    project.write(
+        "content/fragment.md",
+        "# 断片\n\n```include file=\"snippets/note.md\"\n```\n",
+    );
+    let warning = "リンク先の Markdown が見つかりません";
+    for turn in 1..=2 {
+        let run = project.run(&["build"]).expect(0);
+        assert!(run.stderr.contains(warning), "{turn} 回目: {}", run.stderr);
+    }
+    // 断片を直せば警告は消える
+    project.write("snippets/note.md", "[トップ](index.md)\n");
+    let run = project.run(&["build"]).expect(0);
+    assert!(!run.stderr.contains(warning), "{}", run.stderr);
 }

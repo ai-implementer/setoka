@@ -22,7 +22,7 @@ use setoka_core::{Diagnostic, MarkdownOptions, Page};
 use crate::apispec::{self, SpecFiles};
 
 /// 検証用のファイル読み込み口。描画側の `ProjectSpecFiles` と違い
-/// 外部依存フラグ（本文キャッシュ非対象化）は持たない
+/// 読んだファイルの記録（`FileDeps`）は持たない
 struct CheckSpecFiles<'a> {
     root: &'a Path,
 }

@@ -720,7 +720,7 @@ fn タブ二枚の間の_include_は空断片でもグループを切る() {
 }
 
 #[test]
-fn 断片を使うと_used_fragment_が立つ() {
+fn 断片で読んだファイルを記録する() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join("content")).unwrap();
     fs::create_dir_all(root.path().join("snippets")).unwrap();
@@ -744,12 +744,23 @@ fn 断片を使うと_used_fragment_が立つ() {
         .unwrap()
     };
 
-    assert!(render("```include file=\"snippets/note.md\"\n```\n").used_fragment);
+    assert!(
+        render("```include file=\"snippets/note.md\"\n```\n")
+            .file_deps
+            .into_cache_key()
+            .unwrap()
+            .contains_key("snippets/note.md")
+    );
     // 失敗（不在）でも立てる: 参照先が後から現れたとき再描画が要るため
-    assert!(render("```include file=\"snippets/missing.md\"\n```\n").used_fragment);
-    assert!(!render("断片なしの本文。\n").used_fragment);
+    assert!(
+        render("```include file=\"snippets/missing.md\"\n```\n")
+            .file_deps
+            .into_cache_key()
+            .is_none()
+    );
+    assert!(render("断片なしの本文。\n").file_deps.is_empty());
     // file= の無い include は展開対象ではない（エラーボックス固定）ので立てない
-    assert!(!render("```include\n```\n").used_fragment);
+    assert!(render("```include\n```\n").file_deps.is_empty());
 }
 
 #[test]

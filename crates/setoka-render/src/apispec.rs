@@ -31,7 +31,7 @@ pub(crate) fn render_spec(
     origin: Option<&str>,
     files: &dyn SpecFiles,
     page: &str,
-) -> String {
+) -> (String, bool) {
     let rendered = amanatsu::render(kind, source, origin, files);
     for warning in &rendered.warnings {
         match &warning.file {
@@ -41,5 +41,5 @@ pub(crate) fn render_spec(
             None => tracing::warn!(page = %page, "{}", warning.message),
         }
     }
-    rendered.html
+    (rendered.html, !rendered.warnings.is_empty())
 }

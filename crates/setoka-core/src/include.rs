@@ -8,9 +8,11 @@
 //! 実装はここに 1 つだけ置き、描画（setoka-render）・検索（setoka-index）・
 //! `setoka check` が共有する（2 箇所で解釈するとズレる）。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::MarkdownOptions;
+use crate::cache::SourceHash;
 use crate::diagnostics::Diagnostic;
 use crate::markdown;
 use crate::markdown::fence::{IncludeSpec, parse_fence_info};
@@ -36,12 +38,98 @@ fn read_under_root(root: &Path, rel: &str, label: &str) -> Result<String, String
     std::fs::read_to_string(&canonical).map_err(|e| format!("{label} {rel} を読めません: {e}"))
 }
 
+// --- 描画中に読んだファイルの記録 ---
+
+/// 1 ページの本文を描画する間に読んだ外部ファイルの記録（v0.24 Phase 116）。本文 HTML の
+/// キャッシュは、原稿に加えてここに記録したファイルがどれも変わっていないときだけ使う
+/// （[`crate::BuildCache::body`]）。
+///
+/// **描画中の読み込みは必ずこの型を通す**（コード引用・Markdown 断片・仕様の `file:`・仕様の中の
+/// ファイル `$ref`）。読んだものをそのまま記録するので、`$ref` の先のファイルが参照するファイルも
+/// 漏れない。参照先を原稿から別に集める作りにすると、描画と食い違ったときに古い本文が残る
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileDeps {
+    /// 書かれたパス（プロジェクトルート相対）→ ファイル全体の SHA-256
+    files: BTreeMap<String, SourceHash>,
+    /// 読めない参照・範囲外の行・描画の途中で中身が変わったファイルがあった
+    incomplete: bool,
+}
+
+impl FileDeps {
+    /// [`resolve_include`] と同じ結果を返し、読んだファイルを記録する
+    pub fn read_include(&mut self, root: &Path, spec: &IncludeSpec) -> Result<String, String> {
+        let result = read_under_root(root, &spec.path, "参照ファイル").and_then(|text| {
+            self.record(&spec.path, &text);
+            cut_lines(text, spec)
+        });
+        self.incomplete |= result.is_err();
+        result
+    }
+
+    /// [`resolve_spec_file`] と同じ結果を返し、読んだファイルを記録する
+    pub fn read_spec_file(&mut self, root: &Path, rel: &str) -> Result<String, String> {
+        let result = resolve_spec_file(root, rel);
+        match &result {
+            Ok(text) => self.record(rel, text),
+            Err(_) => self.incomplete = true,
+        }
+        result
+    }
+
+    /// 参照先を読めなかった（プロジェクトルートが未設定など、読む前の失敗を含む）
+    pub fn mark_incomplete(&mut self) {
+        self.incomplete = true;
+    }
+
+    fn record(&mut self, rel: &str, text: &str) {
+        let hash = SourceHash::of(text);
+        if let Some(before) = self.files.insert(rel.to_string(), hash.clone())
+            && before != hash
+        {
+            // 同じ描画の中で 2 回読んで中身が違った（描画の途中で書き換えられた）
+            self.incomplete = true;
+        }
+    }
+
+    pub fn merge(&mut self, other: FileDeps) {
+        self.incomplete |= other.incomplete;
+        for (rel, hash) in other.files {
+            if self.files.get(&rel).is_some_and(|h| *h != hash) {
+                self.incomplete = true;
+            }
+            self.files.insert(rel, hash);
+        }
+    }
+
+    /// 外部ファイルを参照しなかったか
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && !self.incomplete
+    }
+
+    /// 本文のキャッシュに添える記録。読めない参照があれば `None`（キャッシュしない）—
+    /// 毎回描画するので、ファイルを置けば次のビルドで反映され、警告も毎回出る
+    pub fn into_cache_key(self) -> Option<BTreeMap<String, SourceHash>> {
+        (!self.incomplete).then_some(self.files)
+    }
+}
+
+/// 記録したファイルがどれも今も読めて、中身が同じか（ルート配下の強制も読むときと同じ）
+pub(crate) fn files_unchanged(root: &Path, files: &BTreeMap<String, SourceHash>) -> bool {
+    files.iter().all(|(rel, hash)| {
+        read_under_root(root, rel, "参照ファイル").is_ok_and(|text| SourceHash::of(&text) == *hash)
+    })
+}
+
 // --- コンテンツインクルード（`file=`） ---
 
 /// 引用元ファイルを読み、指定行範囲を切り出す。
 /// 失敗（ルート外・不在・範囲外）は表示用メッセージを Err で返す
 pub fn resolve_include(root: &Path, spec: &IncludeSpec) -> Result<String, String> {
-    let text = read_under_root(root, &spec.path, "参照ファイル")?;
+    cut_lines(read_under_root(root, &spec.path, "参照ファイル")?, spec)
+}
+
+/// `lines=` の範囲を切り出す（指定が無ければ全体）
+fn cut_lines(text: String, spec: &IncludeSpec) -> Result<String, String> {
     let Some((start, end)) = spec.lines else {
         return Ok(text);
     };
@@ -190,10 +278,9 @@ pub struct SpecRefError<'a> {
 
 /// ブロック本文を「実際に解釈する仕様テキスト」へ解決する。
 ///
-/// **読み込み口はクロージャで受ける。** 描画側は外部依存フラグを立てる単一
-/// チョークポイント（`ProjectSpecFiles::read`）を、`setoka check` 側はルート固定の
-/// 読み込みを渡す。core が「どう読むか」を決めないので、依存フラグの立て漏れが
-/// 構造的に起きない描画側の不変条件を壊さない。
+/// **読み込み口はクロージャで受ける。** 描画側は読んだファイルを記録する
+/// 口（`ProjectSpecFiles::read`）を、`setoka check` 側はルート固定の
+/// 読み込みを渡す。core が「どう読むか」を決めないので、描画側の読み込みは必ず記録される。
 ///
 /// インラインは本文を借用のまま返す（trim もしない = 呼び出し側がこれまで
 /// 渡していた文字列とバイト等価）。読み込みは `file:` のときだけ 1 回呼ばれる
@@ -429,6 +516,7 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
+            source_hash: crate::SourceHash::of(source),
             source: source.to_string(),
         }
     }

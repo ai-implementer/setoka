@@ -235,7 +235,7 @@ fn env_key_が変わると全ページ再計算になる() {
 }
 
 #[test]
-fn file_参照ページは_body_キャッシュに載らず仕様変更が反映される() {
+fn file_参照ページも_body_をキャッシュし仕様変更が反映される() {
     let dir = tempfile::tempdir().unwrap();
     setup_project(dir.path());
     write(
@@ -262,14 +262,14 @@ fn file_参照ページは_body_キャッシュに載らず仕様変更が反映
         "仕様ファイルの内容がページに埋まる"
     );
 
-    // 2 回目: file: 参照ページだけ body キャッシュに載らず毎回再レンダされる
+    // 2 回目: 参照先が変わらなければ file: 参照ページもキャッシュに当たる
     let cache = BuildCache::load(&cache_dir, "env1");
     let (_, stats2) = build_incremental(dir.path(), &cache);
     assert_eq!(
-        stats2.body_misses, 1,
-        "file: 参照ページは毎回ミス: {stats2:?}"
+        stats2.body_misses, 0,
+        "file: 参照ページもヒット: {stats2:?}"
     );
-    assert_eq!(stats2.body_hits, 3);
+    assert_eq!(stats2.body_hits, 4);
 
     // ページ .md は無変更のまま仕様ファイルだけ変更 → 次ビルドで反映される
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -318,7 +318,7 @@ fn content_同伴アセットは出力管理され削除で孤児掃除される
 }
 
 #[test]
-fn インラインブロックのファイル_ref_も毎回再レンダされ変更が反映される() {
+fn インラインブロックのファイル_ref_も_body_をキャッシュし変更が反映される() {
     let dir = tempfile::tempdir().unwrap();
     setup_project(dir.path());
     write(
@@ -351,10 +351,10 @@ fn インラインブロックのファイル_ref_も毎回再レンダされ変
         "参照先の内容が埋まる"
     );
 
-    // インラインブロックでも文書内ファイル $ref があればキャッシュ非対象
+    // 参照先が変わらなければ、文書内のファイル $ref があってもキャッシュに当たる
     let cache = BuildCache::load(&cache_dir, "env1");
     let (_, stats) = build_incremental(dir.path(), &cache);
-    assert_eq!(stats.body_misses, 1, "$ref ページは毎回ミス: {stats:?}");
+    assert_eq!(stats.body_misses, 0, "$ref ページもヒット: {stats:?}");
 
     // 参照先ファイルだけ変更 → 次ビルドで反映される
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -409,7 +409,7 @@ fn file_参照先のネストした_ref_の変更も反映される() {
         "参照元ファイル相対の $ref が解決される"
     );
 
-    // ネストした参照先だけ変更 → 反映（file: ページは毎回再レンダのため）
+    // ネストした参照先だけ変更 → 反映（読んだファイルをすべて記録するため）
     std::thread::sleep(std::time::Duration::from_millis(20));
     write(
         dir.path(),
@@ -522,7 +522,7 @@ fn ページ追加は_routes_key_の変化で全_body_を再計算する() {
 }
 
 #[test]
-fn 断片参照ページは_body_キャッシュに載らず断片の編集が反映される() {
+fn 断片参照ページも_body_をキャッシュし断片の編集が反映される() {
     let dir = tempfile::tempdir().unwrap();
     setup_project(dir.path());
     write(dir.path(), "snippets/note.md", "共通の注意書きv1です。\n");
@@ -545,14 +545,11 @@ fn 断片参照ページは_body_キャッシュに載らず断片の編集が�
         "断片が展開される"
     );
 
-    // 2 回目: 断片参照ページだけ body キャッシュに載らず毎回再レンダされる
+    // 2 回目: 断片が変わらなければ断片参照ページもキャッシュに当たる
     let cache = BuildCache::load(&cache_dir, "env1");
     let (_, stats2) = build_incremental(dir.path(), &cache);
-    assert_eq!(
-        stats2.body_misses, 1,
-        "断片参照ページは毎回ミス: {stats2:?}"
-    );
-    assert_eq!(stats2.body_hits, 3);
+    assert_eq!(stats2.body_misses, 0, "断片参照ページもヒット: {stats2:?}");
+    assert_eq!(stats2.body_hits, 4);
 
     // ページ .md は無変更のまま断片だけ変更 → 次ビルドで反映される
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -595,8 +592,8 @@ fn 用語集を無効にすると生成ページが孤児掃除される() {
     );
 }
 
-/// 読了時間・文字数は Markdown 断片を展開した後で数える。断片を使うページは本文ごと
-/// キャッシュしないので、参照先だけを編集しても数え直る（PR #25 のレビュー指摘）
+/// 読了時間・文字数は Markdown 断片を展開した後で数える。断片が変わると本文ごと
+/// 作り直すので、参照先だけを編集しても数え直る（PR #25 のレビュー指摘）
 #[test]
 fn 読了時間は断片の参照先だけの編集でも数え直る() {
     let dir = tempfile::tempdir().unwrap();

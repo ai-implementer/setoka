@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
@@ -389,11 +389,15 @@ pub(crate) struct BuildSession {
     manifest_path: PathBuf,
     /// このセッションを作ったときの envKey（watch の再ビルドで比べる。[`WatchBuild::rebuild`]）
     env_key: String,
+    /// このセッションの準備（キャッシュの読み込み・テンプレートとハイライトの構築）にかかった時間。
+    /// 最初のビルドのログに出したら `None` にする（watch の 2 回目以降は準備が無い）
+    setup: Option<Duration>,
 }
 
 impl BuildSession {
     /// `.setoka/cache/` を読み込む。force なら先に破棄する（＝全再計算＋dist 再クリーン）
     pub(crate) fn new(rc: &ResolvedConfig, force: bool) -> anyhow::Result<Self> {
+        let started = Instant::now();
         let cache_dir = rc.root.join(".setoka/cache");
         if force {
             // 経路にシンボリックリンクがあればリンク先を消さずに中断する
@@ -401,12 +405,15 @@ impl BuildSession {
                 .with_context(|| format!("キャッシュを削除できません: {}", cache_dir.display()))?;
         }
         let env_key = env_key(rc)?;
+        let cache = BuildCache::load(&cache_dir, &env_key);
+        let shared = RenderShared::new(rc)?;
         Ok(Self {
-            cache: BuildCache::load(&cache_dir, &env_key),
-            shared: RenderShared::new(rc)?,
+            cache,
+            shared,
             index_session: setoka_index::IndexSession::default(),
             manifest_path: cache_dir.join("output-manifest.json"),
             env_key,
+            setup: Some(started.elapsed()),
         })
     }
 }
@@ -471,13 +478,39 @@ fn index_params(rc: &ResolvedConfig) -> setoka_index::IndexParams {
     }
 }
 
+/// 段階ごとの時間を測る（[`build_once`] の `-v` のログ用）
+struct StageWatch {
+    started: Instant,
+    last: Instant,
+}
+
+impl StageWatch {
+    fn start() -> Self {
+        let now = Instant::now();
+        Self {
+            started: now,
+            last: now,
+        }
+    }
+
+    /// 前の区切りからの時間を返して、区切り直す
+    fn lap(&mut self) -> Duration {
+        let now = Instant::now();
+        now - std::mem::replace(&mut self.last, now)
+    }
+
+    fn total(&self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
 pub(crate) fn build_once(
     rc: &ResolvedConfig,
     live_reload: LiveReloadMode,
     session: &mut BuildSession,
     flags: BuildFlags,
 ) -> anyhow::Result<()> {
-    let started = std::time::Instant::now();
+    let mut watch = StageWatch::start();
     session.cache.begin_build();
     // watch 中のテーマ編集を拾うため、theme/ があれば毎回 Env だけ再構築する
     //（テンプレート解析は軽い。重い syntect 側はセッション共有のまま）
@@ -494,6 +527,7 @@ pub(crate) fn build_once(
         flags.drafts,
     )?;
     warn_if_no_pages(rc, &site);
+    let load = watch.lap();
 
     // routesKey: 本文 HTML がページ自身の原文以外から受ける影響（rel→route 集合と、
     // サイト通し番号の各ページの開始位置）。変化時はキャッシュ層が本文 HTML だけを
@@ -520,10 +554,11 @@ pub(crate) fn build_once(
         .last_updated
         .then(|| collect_git_dates(rc))
         .flatten();
+    let prepare = watch.lap();
 
     let tracker = OutputTracker::new(&rc.output_dir)
         .with_context(|| format!("出力先を使えません: {}", rc.output_dir.display()))?;
-    setoka_render::render_site(&RenderParams {
+    let render = setoka_render::render_site(&RenderParams {
         config: rc,
         site: &site,
         live_reload,
@@ -534,6 +569,7 @@ pub(crate) fn build_once(
         },
         git_dates: git_dates.as_ref(),
     })?;
+    watch.lap();
 
     // 検索インデックスは render の後（描画結果とは独立だが、ログ順を保つ）。
     // 出すかどうかは render の書き出し・下の掃除と同じ SiteOutput の判断を通す
@@ -551,6 +587,8 @@ pub(crate) fn build_once(
             },
         )?;
     }
+
+    let index = watch.lap();
 
     // ここから下はビルド成功時のみ: 孤児掃除 → マニフェスト・キャッシュ保存
     let record = tracker.into_record();
@@ -586,6 +624,7 @@ pub(crate) fn build_once(
         .cache
         .save()
         .context("ビルドキャッシュを保存できません")?;
+    let save = watch.lap();
 
     // 数えられなくてもビルドは成功のまま（終了コードを変えない。dev では失敗扱いにすると
     // ブラウザの再読み込みまで止まる）
@@ -594,6 +633,7 @@ pub(crate) fn build_once(
     }
     // 上書き・トップページの警告と、何を出したかの 1 行（v0.20 Phase 91）
     super::summary::report(rc, &site, &record);
+    let report = watch.lap();
 
     // キャッシュの内訳は開発者向けの値なので -v のときだけ（Phase 85）
     let stats = session.cache.stats();
@@ -603,8 +643,22 @@ pub(crate) fn build_once(
         search_hits = stats.search_hits,
         search_misses = stats.search_misses,
         orphans_removed = removed,
-        elapsed = %format!("{:.2}s", started.elapsed().as_secs_f64()),
+        elapsed = %format!("{:.2}s", watch.total().as_secs_f64()),
         "インクリメンタルビルド"
+    );
+    // 段階ごとの時間（v0.24 Phase 116。並びは実行の順。setup は elapsed に含まない）
+    let ms = |d: Duration| format!("{:.0}ms", d.as_secs_f64() * 1000.0);
+    tracing::debug!(
+        setup = %session.setup.take().map_or_else(|| "-".to_string(), ms),
+        load = %ms(load),
+        prepare = %ms(prepare),
+        pages = %ms(render.pages),
+        llms = %ms(render.llms),
+        files = %ms(render.files),
+        index = %ms(index),
+        save = %ms(save),
+        report = %ms(report),
+        "段階ごとの時間"
     );
     Ok(())
 }
@@ -1655,8 +1709,7 @@ $$
 > 開いた注記
 "#,
         ),
-        // 外のファイルを取り込むページは本文 HTML をキャッシュしない（v15）ので、取り込みはここに分ける
-        // （検索 tf と llms はキャッシュする）
+        // 外のファイルを取り込むページ（v38 から本文 HTML もキャッシュする）
         (
             "content/include.md",
             r#"---
@@ -1726,7 +1779,7 @@ title: 取り込み
                 )
             })
             .collect();
-        for rel in ["index.md", "guide/index.md"] {
+        for rel in ["index.md", "guide/index.md", "include.md"] {
             let entry = entries.iter().find(|e| e.rel == rel);
             assert!(
                 entry.is_some_and(|e| e.meta.is_some()
