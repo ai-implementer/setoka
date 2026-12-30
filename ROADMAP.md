@@ -205,7 +205,17 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   `speccheck.rs`）。参照ファイルの上限に読めなかったファイルを数えるかも決める。amanatsu を 0.3.0 にする
   - 取り込んだ Markdown 断片（` ```include `）の中の API 仕様も検査する（今は原稿だけを見る。Phase 117 の PR #156 のレビューで
     Mermaid の同じ漏れが見つかり、こちらにもあると分かった）
-- 判断点: 指す先の無い参照を error にするか / 循環を誤りにするか（JSON Schema では再帰の定義は正しい書き方）
+- 判断点（12-30 にユーザが確定）: 指す先の無い参照は error（`spec-error`）/ 循環は、`$ref` だけをたどって定義に行き着かないものだけを
+  error にする（再帰の定義は報告しない）
+- 結果
+  - 検査は `crates/amanatsu/src/refs.rs`。`spec-error` は抑制できないので、参照かどうか決められないもの（`example`・`default` などの
+    データの中・`$anchor`・途中に `$id` のあるスキーマの中・リモート）は見ない
+  - 公開されている仕様で誤検出を測った: GitHub・Stripe・Kubernetes・Slack の API と JSON Schema など 9 つ・約 2.6 万の `$ref` で 0 件
+  - パーセントエンコードした参照（`#/…/%E4%BD%8F%E6%89%80`）を描画でも解決するようにした（今までは「未解決の参照」の注記。
+    `CACHE_FORMAT_VERSION` 39）
+  - 基準のディレクトリの外を指す `$ref`（`../outside.yaml`）も報告する（今までは check が見落としていた）
+  - 断片の中のフェンスを集める処理は setoka-core の `collect_rendered_fences` にまとめ、Mermaid の検査と共有する
+  - 参照先のファイルの上限（16）は、読めなかったファイルを数えないまま
 - 非互換と注意: 既存の API 仕様で見つかると check が終了コード 1 になる / amanatsu 0.3.0 の `check` の結果が増える
 - 工数: 中
 

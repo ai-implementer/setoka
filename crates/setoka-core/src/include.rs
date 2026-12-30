@@ -179,6 +179,54 @@ pub fn collect_include_specs(source: &str, opts: &MarkdownOptions) -> Vec<Includ
         .collect()
 }
 
+/// 描画されるフェンス 1 つ（[`collect_rendered_fences`]）
+pub struct RenderedFence {
+    pub fence: markdown::FenceBlock,
+    /// 診断を出す位置（ページの中のフェンス。断片の中のフェンスなら、断片を取り込んだフェンス）
+    pub span: SourceSpan,
+    /// 断片の中のフェンスなら、断片のパスと行番号（`断片 snippets/a.md の 3 行目の`）
+    pub place: Option<String>,
+}
+
+/// ページに描画されるフェンスを、取り込んだ Markdown 断片（` ```include `）の中のものも含めて返す。
+///
+/// 描画では断片が本文に展開されるので、原稿だけを見る検査は断片の中の図や仕様の誤りに気付けない（PR #156 の
+/// レビュー指摘）。フェンスの中身の検査（Mermaid・API 仕様）はこれを通す。読めない断片は飛ばす
+/// （[`validate_includes`] が報告する）
+pub fn collect_rendered_fences(
+    source: &str,
+    root: &Path,
+    opts: &MarkdownOptions,
+) -> Vec<RenderedFence> {
+    let mut out: Vec<RenderedFence> = markdown::extract_fence_blocks(source, opts)
+        .into_iter()
+        .map(|fence| RenderedFence {
+            span: fence.span,
+            fence,
+            place: None,
+        })
+        .collect();
+    for inc in collect_include_specs(source, opts) {
+        if inc.lang.as_deref() != Some(markdown::fragment::FRAGMENT_LANG) {
+            continue;
+        }
+        let Ok(text) = resolve_include(root, &inc.spec) else {
+            continue;
+        };
+        // `lines=` で切り出した断片は、元のファイルの行番号に直す
+        let offset = inc.spec.lines.map_or(0, |(start, _)| start - 1);
+        for fence in markdown::extract_fence_blocks(&text, opts) {
+            let line = fence.span.start_line + offset;
+            out.push(RenderedFence {
+                fence,
+                span: inc.span,
+                place: Some(format!("断片 {} の {line} 行目の", inc.spec.path)),
+            });
+        }
+    }
+    out
+}
+
 /// 全ページのコンテンツインクルードを検証する（`setoka check` 用）。
 /// 参照切れ・ルート外・行範囲外に加え、Markdown 断片（```include）は
 /// 散文専用の規約（見出し・キャプション行・脚注・frontmatter・`file=` の
@@ -306,7 +354,9 @@ pub fn resolve_spec_source<'a>(
 pub fn validate_spec_refs(pages: &[Page], root: &Path, opts: &MarkdownOptions) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for (page, _) in crate::source_pages(pages) {
-        for fence in markdown::extract_fence_blocks(&page.source, opts) {
+        for RenderedFence { fence, span, place } in
+            collect_rendered_fences(&page.source, root, opts)
+        {
             if !fence.lang.as_deref().is_some_and(crate::is_spec_lang) {
                 continue;
             }
@@ -315,8 +365,11 @@ pub fn validate_spec_refs(pages: &[Page], root: &Path, opts: &MarkdownOptions) -
                 diags.push(Diagnostic::new(
                     rules::SPEC_ERROR,
                     page.rel.clone(),
-                    Some(fence.span),
-                    e.message,
+                    Some(span),
+                    match place {
+                        Some(place) => format!("{place} API 仕様: {}", e.message),
+                        None => e.message,
+                    },
                 ));
             }
         }

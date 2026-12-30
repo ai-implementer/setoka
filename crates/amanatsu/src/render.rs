@@ -170,13 +170,15 @@ pub(crate) fn check(
             fatal: !reason.contains("参照ファイルが多すぎます"),
         });
     }
+    // 読み込めた文書の中の参照（指す先の有無・行き着かない循環）
+    issues.extend(crate::refs::check(&docs, &main_key));
     issues
 }
 
 /// メイン文書と、そこから `$ref` で到達できる参照先ファイル群（描画前に全ロード済み）
-struct DocSet {
+pub(crate) struct DocSet {
     /// 正規化済みルート相対パス → パース済み文書（メイン文書は origin キーか空文字）
-    docs: HashMap<String, Value>,
+    pub(crate) docs: HashMap<String, Value>,
     /// 読み込み・パースに失敗したファイル → 理由（描画時に注記として出す）
     failed: HashMap<String, String>,
     /// 読み込み・パースの失敗の警告（見つけた順。[`crate::Rendered::warnings`] に入る）
@@ -278,6 +280,88 @@ enum Resolved<'a> {
     Unresolved,
 }
 
+/// `$ref` の指す先（[`locate`]）。描画（[`Renderer::resolve_in`]）と検査（`refs.rs`）が共有する
+pub(crate) enum Located<'a> {
+    /// 見つかった（pointer は実際に引けた JSON ポインタ）
+    Found {
+        doc: String,
+        pointer: String,
+        value: &'a Value,
+    },
+    /// リモート参照など対応しない形式
+    Unsupported,
+    /// パスの正規化の失敗（基準のディレクトリの外など）
+    BadPath(String),
+    /// 参照先のファイルの読み込み・パースの失敗
+    FailedFile(String),
+    /// 文書は読めたがポインタ先が存在しない
+    Unresolved,
+}
+
+/// `$ref` の文字列 `r` を `base_doc` 基準で分類し、指す先を引く。循環は見ない
+pub(crate) fn locate<'a>(docs: &'a DocSet, base_doc: &str, r: &str) -> Located<'a> {
+    let (doc, pointer) = if let Some(ptr) = r.strip_prefix('#') {
+        (base_doc.to_string(), ptr)
+    } else if let Some((path, ptr)) = split_file_ref(r) {
+        match normalize_rel_path(&parent_dir(base_doc), path) {
+            Ok(norm) => (norm, ptr),
+            Err(reason) => return Located::BadPath(reason),
+        }
+    } else {
+        return Located::Unsupported;
+    };
+    if let Some(reason) = docs.failed.get(&doc) {
+        return Located::FailedFile(reason.clone());
+    }
+    let Some(root) = docs.docs.get(&doc) else {
+        // load_documents が到達可能な参照を全て処理するため通常来ない
+        return Located::FailedFile("参照先を読み込めませんでした".to_string());
+    };
+    if let Some(value) = root.pointer(pointer) {
+        return Located::Found {
+            doc,
+            pointer: pointer.to_string(),
+            value,
+        };
+    }
+    // `$ref` は URI なので、ポインタはパーセントエンコードしてあることがある
+    let decoded = percent_decode(pointer);
+    if let Some(value) = root.pointer(&decoded) {
+        return Located::Found {
+            doc,
+            pointer: decoded,
+            value,
+        };
+    }
+    // `/` で始まらないのは `$anchor`（`#User`）。対応していないので、有無を決められない
+    if pointer.starts_with('/') {
+        Located::Unresolved
+    } else {
+        Located::Unsupported
+    }
+}
+
+/// `%XX` を戻す。不正な並び・UTF-8 にならない結果は元のまま
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(&hi), Some(&lo)) = (bytes.get(i + 1), bytes.get(i + 2))
+            && let (Some(hi), Some(lo)) = (hex(hi), hex(lo))
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
 /// 描画対象の仕様バージョン（JSON Schema 単体は V3 扱いで固定。参照しない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpecVersion {
@@ -326,30 +410,17 @@ impl<'a> Renderer<'a> {
 
     /// `$ref` を `base_doc` 基準で分類・解決する（描画はしない）。循環チェックまで行う
     fn resolve_in(&self, base_doc: &str, r: &str) -> Resolved<'a> {
-        let (doc_key, pointer) = if let Some(ptr) = r.strip_prefix('#') {
-            (base_doc.to_string(), ptr.to_string())
-        } else if let Some((path, ptr)) = split_file_ref(r) {
-            match normalize_rel_path(&parent_dir(base_doc), path) {
-                Ok(norm) => (norm, ptr.to_string()),
-                Err(reason) => return Resolved::Failed(reason),
+        let (doc_key, pointer, value) = match locate(self.docs, base_doc, r) {
+            Located::Found {
+                doc,
+                pointer,
+                value,
+            } => (doc, pointer, value),
+            Located::Unsupported => return Resolved::Unsupported,
+            Located::BadPath(reason) | Located::FailedFile(reason) => {
+                return Resolved::Failed(reason);
             }
-        } else {
-            return Resolved::Unsupported;
-        };
-        if let Some(reason) = self.docs.failed.get(&doc_key) {
-            return Resolved::Failed(reason.clone());
-        }
-        let Some(root) = self.docs.docs.get(&doc_key) else {
-            // load_documents が到達可能な参照を全て処理するため通常来ない
-            return Resolved::Failed("参照先を読み込めませんでした".to_string());
-        };
-        let value = if pointer.is_empty() {
-            root
-        } else {
-            match root.pointer(&pointer) {
-                Some(v) => v,
-                None => return Resolved::Unresolved,
-            }
+            Located::Unresolved => return Resolved::Unresolved,
         };
         if self
             .stack
@@ -1101,7 +1172,7 @@ fn code(text: &str) -> String {
 }
 
 /// `$ref` の文字列を取り出す
-fn ref_str(schema: &Value) -> Option<&str> {
+pub(crate) fn ref_str(schema: &Value) -> Option<&str> {
     schema.get("$ref").and_then(|v| v.as_str())
 }
 
@@ -1221,7 +1292,7 @@ fn status_class(code: &str) -> &'static str {
 
 /// JSON Pointer のトークンエスケープ（RFC 6901: `~` → `~0`、`/` → `~1`）。
 /// スキーマ一覧の循環ガードで $ref 側のポインタ表現と一致させるために使う
-fn pointer_escape(s: &str) -> String {
+pub(crate) fn pointer_escape(s: &str) -> String {
     s.replace('~', "~0").replace('/', "~1")
 }
 
@@ -1998,12 +2069,12 @@ paths:
         );
     }
 
-    /// PR #109 のレビュー指摘: check が見るのは別ファイルの参照まで。文書の中の参照（`#/...`）の
-    /// 指す先が無くても check は何も返さない（描画では注記になる。README と rustdoc に書いた範囲）
+    /// 文書の中の参照（`#/...`）の指す先が無いと、check は報告し（v0.24 Phase 118）、描画は注記にする
     #[test]
-    fn 文書の中の参照の指す先が無くても_check_は返さず描画は注記にする() {
+    fn 文書の中の参照の指す先が無ければ_check_は報告し描画は注記にする() {
         let src = "openapi: 3.0.0\ninfo: {title: t, version: \"1\"}\npaths: {}\ncomponents:\n  schemas:\n    A: {$ref: \"#/components/schemas/Nope\"}\n";
-        assert!(crate::check(SpecKind::OpenApi, src, None, &NoFiles).is_empty());
+        let issues = crate::check(SpecKind::OpenApi, src, None, &NoFiles);
+        assert!(issues.len() == 1 && issues[0].fatal, "{issues:?}");
         let out = crate::render(SpecKind::OpenApi, src, None, &NoFiles);
         assert!(out.html.contains("api-ref"), "{}", out.html);
         assert!(out.warnings.is_empty());

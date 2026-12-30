@@ -209,6 +209,10 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
     setoka の診断（`spec-error` / `spec-warning`）に変えるのは setoka-render の `speccheck.rs`、描画の警告を
     ページ名付きでログに出すのは `apispec.rs`（amanatsu はログを出さず `Rendered::warnings` で返す）。
     文言は日本語・CSS は setoka のテーマ（`api-spec` など。クラスの一覧は amanatsu の README）
+  - 文書の中の `$ref` の指す先は `locate`（amanatsu の `render.rs`）だけが引く（描画と、検査の `refs.rs` が共有。v0.24
+    Phase 118）。`spec-error` は抑制できないので、参照かどうか決められないもの（例や既定値の中・`$anchor`・途中の `$id`）は報告しない
+  - **フェンスの中身の検査は `collect_rendered_fences` を通す**（Mermaid・API 仕様）。原稿だけを `extract_fence_blocks` で見ると、
+    取り込んだ Markdown 断片の中のフェンスが漏れる（PR #156 のレビュー指摘）
 - **エイリアス** — `aliases.rs`（render と check）
 - **YAML の読み込み** — crate shikuwasa（frontmatter・未知キーの lint は `shikuwasa::parse`、openapi /
   jsonschema は feature `json` の `shikuwasa::to_json`。Phase 88 で作り v0.22 Phase 102 で切り出した）。
