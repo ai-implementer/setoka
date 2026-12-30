@@ -118,6 +118,10 @@ pub(crate) fn collect(
         // 公開前に気づける場所はここだけ（build の件数には入れない = Phase 85 の判断。
         // 描画のたびに全仕様をパースし直すことになる）
         diags.extend(setoka_render::validate_api_specs(pages, root, opts));
+        // Mermaid の図の書き間違い（client・ssr のどちらでも）
+        if rc.config.markdown.mermaid.enabled {
+            diags.extend(setoka_render::validate_mermaid(pages, opts));
+        }
     }
     // 内部リンク・アンカー（外部リンクの出現箇所は捨てずに受け取る）。
     // ビルドの生成物へのリンクは、build と同じ設定から作った「今回出すもの」で照合する

@@ -20,7 +20,8 @@ cargo add tankan
 1. **構文互換**: 対応図種について mermaid.js 公式ドキュメントの例文をエラーなく受理する
 2. **意味互換**: 出力 SVG は「同じ図として読める」。ピクセル一致は目標にしない
    （mermaid.js 自体、バージョン間で描画が変わる）
-3. **フォールバック**: 未対応は `Error::UnsupportedDiagram` / `UnsupportedSyntax` で検出可能
+3. **フォールバック**: 未対応は `Error::UnsupportedDiagram` / `UnsupportedSyntax` で検出可能。mermaid では正しいが
+   tankan が読めない書き方（`accTitle`・エッジの id など）も `UnsupportedSyntax` で、`Parse` は書き間違いの可能性が高い
 
 ## 対応状況
 

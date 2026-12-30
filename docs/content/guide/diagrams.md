@@ -185,6 +185,18 @@ packet
 192-255: "Data (variable length)"
 ```
 
+## 書き間違いの検査
+
+`setoka check` は、図の書き間違いを `mermaid-syntax`（warning）で報告します。
+クライアント描画の図も、ブラウザで開く前に気付けます:
+
+```text
+content/guide/flow.md:12:1: warning[mermaid-syntax] Mermaid の図に書き間違いがあるようです（行は図の中の行）: 3 行目: ノード形状 `[` が閉じられていません
+```
+
+見つけられない誤りもあります。詳しくは
+[診断ルール](../reference/rules.md#setoka-check-が追加するルール)を参照してください。
+
 ## フォールバックの挙動
 
 SSR が扱えない図（未対応の図種や `linkStyle` / `click` などの構文）は、

@@ -78,7 +78,7 @@ content/guide/x.md:12:1: warning[duplicate-h1] 本文に h1 が 2 個以上あ�
 
 ## setoka check が追加するルール
 
-深刻度は `external-link-broken`・`link-outside-content`・`route-case-conflict` を除いてすべて error で、常時有効・
+深刻度は `external-link-broken`・`link-outside-content`・`mermaid-syntax`・`route-case-conflict` を除いてすべて error で、常時有効・
 `--fix` では直せません。
 
 | ルール | 検出内容 |
@@ -94,6 +94,7 @@ content/guide/x.md:12:1: warning[duplicate-h1] 本文に h1 が 2 個以上あ�
 | `unsafe-page-path` | ファイル名（または `markdown.glossary.page` / `search.page`）に出力パスとして使えない文字（`\` と制御文字）。`#` `?` `%` 空白・日本語は URL 化のときにパーセントエンコードされるので対象外です。設定由来の `markdown.glossary.page` / `search.page` と `aliases` は、どの OS でビルドしても同じ出力パスを作るため、Windows で使えない `< > : " \| ? *` も全 OS で拒否します |
 | `include-error` | コンテンツインクルード（`file=`）の参照先が読めない・範囲外。Markdown 断片（\`\`\`include）の散文違反（見出し・キャプション行・脚注・frontmatter・`file=` の入れ子）もここで報告 |
 | `spec-error` | `openapi` / `jsonschema` の `file:` 参照が読めない・仕様が壊れている・未対応バージョン・`$ref` 先が解決できない |
+| `mermaid-syntax` | [Mermaid の図](../guide/diagrams.md)の書き間違い（閉じていない括弧・矢印の打ち間違いなど）。行番号は図の中の行です。`markdown.mermaid.backend` に関係なく検査します。判定は SSR と同じ tankan で行い、tankan が対応していない書き方と図種は報告しません。mindmap・timeline・packet は誤りをほとんど見つけられません。正しい図を報告することもありうるので warning で、`lintDisable`・行コメント・`lint.rules` で抑制できます |
 | `fmt` | 整形差分がある（`setoka fmt` で修正、`setoka fmt --diff` で内容を確認できます） |
 
 `spec-error` だけは警告版の `spec-warning` もあります（参照ファイル数の上限超過など、
