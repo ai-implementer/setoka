@@ -54,6 +54,7 @@ use comrak::{
 use crate::MarkdownOptions;
 use crate::error::{CoreError, FrontmatterProblem};
 use crate::frontmatter::{looks_like_misread_thematic_break, parse_frontmatter};
+use crate::include::FileDeps;
 use crate::markdown::fence::parse_fence_info;
 use crate::model::{
     CrossrefLabel, Frontmatter, Page, PlainSection, ReadingStats, SourceSpan, TocEntry,
@@ -320,13 +321,12 @@ fn restore_line(text: &str) -> String {
 pub struct RenderedBody {
     /// 本文 HTML
     pub html: String,
-    /// Markdown 断片（` ```include `）を参照したか（= 本文キャッシュ非対象の印。
-    /// 解決の成否に依らず立てる — 参照先が後から現れたときも再描画が要るため。
-    /// コード引用の `file=` は setoka-render 側の `external_deps` が担い、
-    /// こちらは core 展開ぶんを補完する。片方だけ見ると v15 の事故が再演する）
-    pub used_fragment: bool,
+    /// Markdown 断片（` ```include `）で読んだファイル。コード引用と API 仕様で読んだファイルは
+    /// setoka-render の描画（`PageCodeRenderer::file_deps`）が記録するので、本文をキャッシュする側は
+    /// 2 つを合わせて見る
+    pub file_deps: FileDeps,
     /// 本文の分量（読了時間・文字数）。Markdown 断片を展開した後の本文で数える
-    /// （断片を使うページは本文キャッシュに載らないので、参照先だけの編集でも数え直る）
+    /// （本文と一緒にキャッシュし、断片が変われば本文ごと作り直すので、参照先だけの編集でも数え直る）
     pub reading: ReadingStats,
 }
 
@@ -352,7 +352,8 @@ pub(crate) fn render_body_html(
 
     // 2. 断片の展開。展開した中身はこの後の適用（URL 書き換え・断片の中のコードの
     //    ハイライト・折りたたみ）を本文と同じ経路で通る
-    let used_fragment = fragment::expand_all(&arena, root, &options, project_root);
+    let mut file_deps = FileDeps::default();
+    fragment::expand_all(&arena, root, &options, project_root, &mut file_deps);
 
     // 3. 本文の分量: 断片を展開した後（取り込んだ文章も数える）で、かつコードブロック・
     //    キャプション等を HtmlBlock へ差し替える前（差し替えると文章のノードが消える。
@@ -452,7 +453,7 @@ pub(crate) fn render_body_html(
     format_html_with_plugins(root, &options, &mut out, &plugins)?;
     Ok(RenderedBody {
         html: out,
-        used_fragment,
+        file_deps,
         reading,
     })
 }

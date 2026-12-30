@@ -72,12 +72,12 @@ pub fn generate_llms_full_txt(
             // ページ本文は自身の H1 を含むため、区切りは URL 行のみ
             out.push_str("\n---\n\n");
             out.push_str(&format!("URL: {}\n\n", resolver.page_url(&page.route)));
-            let normalized = match cache.and_then(|c| c.llms(&page.rel, &page.source)) {
+            let normalized = match cache.and_then(|c| c.llms(&page.rel, &page.source_hash)) {
                 Some(cached) => cached,
                 None => {
                     let normalized = setoka_core::normalize_markdown(page, &md_opts)?;
                     if let Some(c) = cache {
-                        c.store_llms(&page.rel, &page.source, normalized.clone());
+                        c.store_llms(&page.rel, &page.source_hash, normalized.clone());
                     }
                     normalized
                 }

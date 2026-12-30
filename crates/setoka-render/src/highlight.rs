@@ -9,7 +9,7 @@
 //! - ssr: tankan でビルド時 SVG 化。未対応図種・構文はクライアント描画へ
 //!   フォールバックし、その事実をページ単位で記録する（mermaid.js の読込判定用）
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use syntect::html::{ClassStyle, ClassedHTMLGenerator};
@@ -17,7 +17,7 @@ use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 use setoka_config::{HighlightConfig, MermaidBackend, MermaidConfig};
-use setoka_core::{CodeBlockMeta, CodeBlockRenderer, SpecialLang};
+use setoka_core::{CodeBlockMeta, CodeBlockRenderer, FileDeps, SpecialLang};
 
 use crate::apispec::{self, SpecFiles, SpecKind};
 
@@ -60,33 +60,36 @@ pub struct PageCodeRenderer<'a> {
     mermaid_fallback: Cell<bool>,
     /// ページ内の SVG 連番（`<marker>` id の一意化用）
     mermaid_counter: Cell<usize>,
-    /// このページで外部ファイル参照を使ったか（= 本文キャッシュ不可の印）
-    external_deps: Cell<bool>,
+    /// このページの描画で読んだ外部ファイル（本文のキャッシュの判定に使う）
+    file_deps: RefCell<FileDeps>,
+    /// 警告をログに出したか（外部ファイルを読むページは、警告が出たらキャッシュしない）
+    warned: Cell<bool>,
     /// 描画中のページ（content 相対）。警告にページ名を付ける（Phase 85。Mermaid の
     /// 構文エラーは行番号が図の中の行なので、ページ名が無いとどの図か探せなかった）
     page: Option<&'a Path>,
 }
 
 /// apispec への仕様ファイル読み込み口。canonicalize によるルート配下の強制と、
-/// 「このページは外部ファイルに依存した」の記録（本文キャッシュ非対象化）を担う
+/// 読んだファイルの記録（[`FileDeps`]）を担う
 struct ProjectSpecFiles<'a> {
     root: Option<&'a Path>,
-    external_deps: &'a Cell<bool>,
+    file_deps: &'a RefCell<FileDeps>,
 }
 
 impl apispec::SpecFiles for ProjectSpecFiles<'_> {
     fn read(&self, rel: &str) -> Result<String, String> {
         // 読み込みの単一チョークポイント: `file:` 参照も文書内のファイル $ref も
-        // 必ずここを通るため、依存フラグの立て漏れが構造的に起きない
-        self.external_deps.set(true);
+        // 必ずここを通るため、記録の漏れが構造的に起きない
+        let mut deps = self.file_deps.borrow_mut();
         let Some(root) = self.root else {
+            deps.mark_incomplete();
             return Err(
                 "このビルドではファイル参照が使えません（基準ディレクトリ未設定）".to_string(),
             );
         };
         // ルート配下の強制と読み込みは core の 1 実装を共有する
         // （`setoka check` の検証と解釈がズレないように）
-        setoka_core::resolve_spec_file(root, rel)
+        deps.read_spec_file(root, rel)
     }
 }
 
@@ -133,7 +136,8 @@ impl SyntectCodeRenderer {
             shared: self,
             mermaid_fallback: Cell::new(false),
             mermaid_counter: Cell::new(0),
-            external_deps: Cell::new(false),
+            file_deps: RefCell::default(),
+            warned: Cell::new(false),
             page: None,
         }
     }
@@ -257,10 +261,15 @@ impl<'a> PageCodeRenderer<'a> {
         self.mermaid_fallback.get()
     }
 
-    /// このページで外部ファイル参照（`file:`）を使ったか。
-    /// 使ったページは本文キャッシュに保存しない（仕様ファイルの変更を即反映するため）
-    pub fn external_deps_used(&self) -> bool {
-        self.external_deps.get()
+    /// このページの描画で読んだ外部ファイル（コード引用の `file=`・仕様の `file:`・仕様の中の
+    /// ファイル `$ref`）。Markdown 断片は core が展開し、`RenderedBody::file_deps` に入る
+    pub fn file_deps(&self) -> FileDeps {
+        self.file_deps.borrow().clone()
+    }
+
+    /// 描画中に警告をログに出したか
+    pub fn warned(&self) -> bool {
+        self.warned.get()
     }
 
     /// ` ```openapi ` / ` ```jsonschema ` の変換。
@@ -269,19 +278,25 @@ impl<'a> PageCodeRenderer<'a> {
     fn render_apispec(&self, kind: SpecKind, code: &str) -> Option<String> {
         let files = ProjectSpecFiles {
             root: self.shared.project_root.as_deref(),
-            external_deps: &self.external_deps,
+            file_deps: &self.file_deps,
         };
         // 本文の解釈（インライン / `file: <パス>`）は core の 1 実装に任せ、
         // **読み込みは必ず ProjectSpecFiles::read を通す**
-        // （外部依存フラグの単一チョークポイント。文書内の $ref も同じ口を通る）
+        // （読んだファイルを記録する口。文書内の $ref も同じ口を通る）
         match setoka_core::resolve_spec_source(code, |rel| files.read(rel)) {
-            Ok(source) => Some(apispec::render_spec(
-                kind,
-                source.text(),
-                source.origin(),
-                &files,
-                &self.page_label(),
-            )),
+            Ok(source) => {
+                let (html, warned) = apispec::render_spec(
+                    kind,
+                    source.text(),
+                    source.origin(),
+                    &files,
+                    &self.page_label(),
+                );
+                if warned {
+                    self.warned.set(true);
+                }
+                Some(html)
+            }
             Err(setoka_core::SpecRefError { rel, message }) => {
                 tracing::warn!(page = %self.page_label(), file = rel, "{message}");
                 Some(apispec::error_box(&message, code))
@@ -311,6 +326,7 @@ impl<'a> PageCodeRenderer<'a> {
                     self.mermaid_fallback.set(true);
                 }
                 Ok(Err(e)) => {
+                    self.warned.set(true);
                     // 構文エラー: 書き間違いの可能性が高いので可視化する
                     tracing::warn!(
                         page = %self.page_label(),
@@ -319,6 +335,7 @@ impl<'a> PageCodeRenderer<'a> {
                     self.mermaid_fallback.set(true);
                 }
                 Err(message) => {
+                    self.warned.set(true);
                     tracing::warn!(
                         page = %self.page_label(),
                         "mermaid の SSR 中に内部エラーが起きました（クライアント描画へフォールバック。tankan の不具合です）: {message}"
@@ -361,18 +378,19 @@ impl CodeBlockRenderer for PageCodeRenderer<'_> {
         // キャプション・行番号まで消してはいけない（着色の有無は highlight_for が
         // syntax_set の有無で判断し、以降は「未知の言語」と同じ経路になる）
         // コンテンツインクルード（file=）: 参照先を読んで本文に差し替える。
-        // 読み込みは仕様ファイル参照と同じ規律（ルート配下強制・外部依存の記録で
-        // 本文キャッシュ非対象 = 参照先の変更が次ビルドで必ず反映される）
+        // 読み込みは仕様ファイル参照と同じ規律（ルート配下の強制・読んだファイルの記録 =
+        // 参照先の変更が次のビルドで必ず反映される）
         let included = match &meta.include {
             Some(spec) => {
-                self.external_deps.set(true);
+                let mut deps = self.file_deps.borrow_mut();
                 let Some(root) = self.shared.project_root.as_deref() else {
+                    deps.mark_incomplete();
                     return Some(include_error_box(
                         "このビルドではファイル参照が使えません（基準ディレクトリ未設定）",
                         &spec.path,
                     ));
                 };
-                match setoka_core::resolve_include(root, spec) {
+                match deps.read_include(root, spec) {
                     Ok(text) => Some(text),
                     Err(message) => {
                         tracing::warn!(page = %self.page_label(), file = %spec.path, "{message}");
@@ -712,7 +730,7 @@ mod tests {
         let mut r = SyntectCodeRenderer::new(&HighlightConfig::default(), &client_config());
         r.set_project_root(dir.path().to_path_buf());
         let p = r.page_renderer();
-        assert!(!p.external_deps_used());
+        assert!(p.file_deps().is_empty());
 
         let html = p
             .render(
@@ -721,13 +739,13 @@ mod tests {
                 "file: specs/api.yaml\n",
             )
             .unwrap();
-        assert!(p.external_deps_used(), "file: 参照で外部依存が立つ");
+        assert!(!p.file_deps().is_empty(), "file: 参照で外部依存が立つ");
         // スタブ実装でも「レンダラを通った」ことは HTML の存在で確認できる
         assert!(!html.is_empty());
 
         // 新しいページレンダラは初期状態から始まる
         let p = r.page_renderer();
-        assert!(!p.external_deps_used());
+        assert!(p.file_deps().is_empty());
     }
 
     #[test]
@@ -769,7 +787,7 @@ mod tests {
                 "openapi: 3.0.3\n",
             )
             .unwrap();
-        assert!(!p.external_deps_used(), "インラインはキャッシュ可能");
+        assert!(p.file_deps().is_empty(), "インラインはキャッシュ可能");
     }
 
     #[test]
@@ -798,8 +816,8 @@ mod tests {
             .render(Some("openapi"), &CodeBlockMeta::default(), src)
             .unwrap();
         assert!(
-            p.external_deps_used(),
-            "文書内のファイル $ref でもキャッシュ非対象の印が立つ"
+            !p.file_deps().is_empty(),
+            "文書内のファイル $ref で読んだファイルも記録する"
         );
         assert!(html.contains("<code>id</code>"), "{html}");
     }
@@ -996,10 +1014,7 @@ mod tests {
         assert!(html.contains("three"));
         assert!(!html.contains("one()"), "範囲外は出ない: {html}");
         assert!(html.contains("class=\"yz-"), "syntect ハイライトが効く");
-        assert!(
-            p.external_deps_used(),
-            "参照ページは本文キャッシュ非対象になる"
-        );
+        assert!(!p.file_deps().is_empty(), "引用で読んだファイルを記録する");
     }
 
     #[test]
@@ -1097,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn ハイライト無効でも_file_インクルードは展開され外部依存を立てる() {
+    fn ハイライト無効でも_file_インクルードは展開され読んだファイルを記録する() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("src/api.rs"), "fn one() {}\nfn two() {}\n").unwrap();
@@ -1110,8 +1125,8 @@ mod tests {
             .expect("インクルードは着色の有無に依らず展開する");
         assert!(html.contains("fn one() {}"), "引用が空でない: {html}");
         assert!(
-            p.external_deps_used(),
-            "本文キャッシュ非対象の印が立つ（参照先の変更が次ビルドで反映される）"
+            !p.file_deps().is_empty(),
+            "読んだファイルを記録する（参照先の変更が次のビルドで反映される）"
         );
     }
 

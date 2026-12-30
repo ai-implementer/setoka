@@ -149,6 +149,8 @@ pub struct Page {
     pub crossref_offset: crate::markdown::crossref::Numbering,
     /// Markdown 原文（本文 HTML 化・将来の `setoka fmt` が再パースに使う）
     pub source: String,
+    /// `source` の SHA-256。キャッシュの照合に使う（ビルド中に何度も計算しない。v0.24 Phase 116）
+    pub source_hash: crate::cache::SourceHash,
 }
 
 /// ページの出どころ（10-12 レビューの R7。v0.23 Phase 109 までは `src: PathBuf` と
@@ -345,6 +347,7 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
+            source_hash: crate::SourceHash::of("# t\n"),
             source: "# t\n".to_string(),
         }
     }

@@ -193,7 +193,7 @@ pub fn build_search_index_with(
             );
             let hit = ctx
                 .cache
-                .and_then(|c| c.search(&page.rel, &page.source, deps.as_deref()));
+                .and_then(|c| c.search(&page.rel, &page.source_hash, deps.as_deref()));
             if hit.is_some() {
                 tracing::info!(page = %page.rel.display(), "索引（キャッシュ）");
             }
@@ -228,7 +228,12 @@ pub fn build_search_index_with(
                     params.project_root.as_deref(),
                 )?;
                 if let Some(cache) = ctx.cache {
-                    cache.store_search(&page.rel, &page.source, deps.as_deref(), computed.clone());
+                    cache.store_search(
+                        &page.rel,
+                        &page.source_hash,
+                        deps.as_deref(),
+                        computed.clone(),
+                    );
                 }
                 Ok(computed)
             }
@@ -411,7 +416,7 @@ fn copy_wasm_assets(_search_dir: &Path, write: &WriteFn<'_>) -> Result<(), Index
 /// - 事前フィルタ（`contains("file=")`）で、引用のない大多数のページでは
 ///   comrak の再パースすら起こさない
 /// - 特別レンダリング言語の引用は索引に入らないので除外する（render の
-///   external_deps を流用すると openapi の `file:` まで巻き込んで過剰無効化になる）
+///   `FileDeps` を流用すると openapi の `file:` まで巻き込んで過剰無効化になる）
 /// - ハッシュ対象は**解決後のテキスト**（行範囲の切り出し後）なので、
 ///   参照先の引用範囲外の変更では無効化しない
 fn include_deps_hash(

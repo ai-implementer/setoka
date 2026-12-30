@@ -43,7 +43,7 @@ pub use cache::{BuildCache, CacheStats, CachedBody, CachedMeta, CachedSection, S
 pub use diagnostics::{DiagBase, Diagnostic, Severity};
 pub use error::{CoreError, FrontmatterProblem};
 pub use include::{
-    IncludeRef, SpecRefError, SpecSource, collect_include_specs, resolve_include,
+    FileDeps, IncludeRef, SpecRefError, SpecSource, collect_include_specs, resolve_include,
     resolve_spec_file, resolve_spec_source, validate_includes, validate_spec_refs,
 };
 pub use linkcheck::{ExternalLink, LinkReport};
@@ -401,12 +401,10 @@ fn load_pages_cached(
             path: file.abs.clone(),
             source,
         })?;
-        let source_hash = cache.map(|_| cache::SourceHash::of(&source));
+        let source_hash = cache::SourceHash::of(&source);
 
         // キャッシュヒットならメタ抽出（comrak パース）をスキップ
-        let cached = cache
-            .zip(source_hash.as_ref())
-            .and_then(|(c, h)| c.meta(&file.rel, h));
+        let cached = cache.and_then(|c| c.meta(&file.rel, &source_hash));
         let (frontmatter, title, toc, labels) = match cached {
             Some(meta) => (meta.frontmatter, meta.title, meta.toc, meta.labels),
             None => {
@@ -424,10 +422,10 @@ fn load_pages_cached(
                     .clone()
                     .or(meta.first_h1)
                     .unwrap_or_else(|| scan::stem_title(&file.rel));
-                if let Some((c, h)) = cache.zip(source_hash.as_ref()) {
+                if let Some(c) = cache {
                     c.store_meta(
                         &file.rel,
-                        h,
+                        &source_hash,
                         cache::CachedMeta {
                             frontmatter: meta.frontmatter.clone(),
                             title: title.clone(),
@@ -451,6 +449,7 @@ fn load_pages_cached(
             labels,
             crossref_offset: Default::default(),
             source,
+            source_hash,
         });
     }
     if !frontmatter_problems.is_empty() {
@@ -495,6 +494,7 @@ fn glossary_page(content_dir: &Path, opts: &MarkdownOptions) -> Result<Option<Pa
         toc: meta.toc,
         labels: meta.labels,
         crossref_offset: Default::default(),
+        source_hash: cache::SourceHash::of(&source),
         source,
     }))
 }
@@ -544,6 +544,7 @@ fn search_result_page(
         toc: meta.toc,
         labels: meta.labels,
         crossref_offset: Default::default(),
+        source_hash: cache::SourceHash::of(&source),
         source,
     }))
 }

@@ -200,6 +200,7 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
+            source_hash: crate::SourceHash::of("# t\n"),
             source: "# t\n".to_string(),
         }
     }

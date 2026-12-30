@@ -160,6 +160,7 @@ mod tests {
             toc: Vec::new(),
             labels: Vec::new(),
             crossref_offset: Default::default(),
+            source_hash: setoka_core::SourceHash::of(""),
             source: String::new(),
         }
     }
