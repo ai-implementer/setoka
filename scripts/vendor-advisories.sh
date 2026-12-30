@@ -30,6 +30,12 @@ IGNORE=(
   # 束ねた版を出したら上げる
   "GHSA-hrxw-jjj6-2g2j dompurify@3.4.17"
   "GHSA-qm7q-q8h9-jg8q dompurify@3.4.17"
+  # es-toolkit の compat の template が、呼び出し側の options（variable・imports のキー・sourceURL）を検証せずに
+  # new Function へ渡す不具合（修正は 1.53.1。12-30 に確認）。同梱の mermaid.min.js に template は入っていない
+  # （source map の es-toolkit のファイルは merge・clone・memoize・isEmpty などで template は無く、template が関数を
+  # 組み立てるときの文字列 sourceURL・with(obj) も出てこない）。mermaid が es-toolkit 1.53.1 以降を束ねた版か、
+  # es-toolkit を含まない版に上げたら外れる。ほかの版の mermaid に上げたら、template が入っていないかを確かめ直す
+  "GHSA-mc5p-3gj7-h877 es-toolkit@1.45.1"
 )
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
