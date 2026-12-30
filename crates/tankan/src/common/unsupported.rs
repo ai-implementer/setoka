@@ -36,6 +36,11 @@ fn construct(kind: DiagramKind, source: &str, line: usize, message: &str) -> Opt
             Line::Frontmatter { .. } => None,
         })
         .collect();
+    // ヘッダだけの図（mermaid は空の図として描く）。このエラーの行番号は原文の最後の行や 1 行目で、コメントや
+    // 空行を指すことがあるので、行を探す前に決める（PR #156 のレビュー指摘）
+    if let [(_, "gantt" | "pie" | "timeline" | "packet" | "packet-beta")] = body[..] {
+        return Some("中身の無い図");
+    }
     let at = body.iter().position(|&(no, _)| no == line)?;
     let body: Vec<&str> = body.into_iter().map(|(_, text)| text).collect();
     let text = body[at];
@@ -45,15 +50,6 @@ fn construct(kind: DiagramKind, source: &str, line: usize, message: &str) -> Opt
     }
     if in_multiline_text(&body, at, '"') || in_multiline_text(&body, at, '`') {
         return Some("複数行の文字列");
-    }
-    // ヘッダだけの図（mermaid は空の図として描く）
-    if body.len() == 1
-        && matches!(
-            text,
-            "gantt" | "pie" | "timeline" | "packet" | "packet-beta"
-        )
-    {
-        return Some("中身の無い図");
     }
     match kind {
         DiagramKind::Flowchart => flowchart(text),
@@ -296,6 +292,23 @@ mod tests {
             "---\ntitle: 5\" の画面\n---\nflowchart TD\n    A[\"1 行目\n    2 行目\"] --> B\n",
         );
         assert!(e.is_unsupported(), "{e}");
+    }
+
+    /// 空の図は、前後にコメントや空行があっても未対応のまま（PR #156 のレビュー指摘）
+    #[test]
+    fn 空の図はコメントと空行があっても未対応() {
+        for header in ["gantt", "pie", "timeline", "packet", "packet-beta"] {
+            for source in [
+                format!("{header}\n"),
+                format!("{header}\n%% コメント\n"),
+                format!("{header}\n\n\n"),
+                format!("%% コメント\n{header}\n"),
+                format!("---\ntitle: 題\n---\n\n{header}\n\n%% コメント\n"),
+            ] {
+                let e = error(&source);
+                assert!(e.is_unsupported(), "{source:?}: {e}");
+            }
+        }
     }
 
     #[test]
