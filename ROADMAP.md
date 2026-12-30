@@ -41,7 +41,7 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 | 118 API 仕様の文書の中の参照 | 指す先の無い `$ref`・循環を check で報告する（amanatsu 0.3.0） | 診断が増える | 深刻度・循環を誤りにするか |
 | 119 hebesu の単独のコマンド | 表記ゆれを setoka 無しで検査する CLI | 変えない | crate の分け方・Markdown を読むか |
 | 120 検証の小さい穴 | 整形の冪等のコーパステスト・script の実行権限の検査・開発コンテナの道具 | 変えない | コーパスの作り方 |
-| 121 mikan と依存の追随（最後） | モデルの著作権表示・mikan の `cargo doc`・`cargo update`・検索 wasm の作り直し（1 回） | 通知と wasm | mikan の版 |
+| 121 mikan と依存の追随（最後） | モデルの著作権表示・ワークスペース全体の `cargo doc`・`cargo update`・検索 wasm の作り直し（1 回） | 通知と wasm | mikan の版 |
 
 - 出力を変えない 116 を先にし、診断を増やす 117・118 をその後にする。119・120 はほかと独立
 - 121 は最後にする（mikan の変更と `cargo update` をまとめて、検索 wasm を 1 回で作り直す。Unicode のデータを持つ依存が
@@ -60,7 +60,12 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   `format_test` の日本語の強調・脚注のラベル・複数行の数式・情報文字列のテストが通ったら上げる。確かめるのは 121 の
   `cargo update` の時（dependabot の ignore を外すかもそこで決める）
 - **DOMPurify の勧告 2 件の除外**（`scripts/vendor-advisories.sh`）: mermaid が DOMPurify 3.4.18 以降を中に入れた版を出したら
-  mermaid を上げて外す。確かめるのは deps.yml の週次の実行と 121
+  mermaid を上げて外す。**deps.yml の週次の実行では気付けない**（今同梱している版を勧告と照合するだけで、mermaid の新しい版は
+  見ない）ので、121 で手で確かめる: `npm view mermaid versions` で新しい版を見て、その版の tarball の
+  `dist/mermaid.min.js.map` の `sources` から `dompurify@` の版を読む（無ければ `dist/mermaid.min.js` を調べる）。`package.json` の
+  範囲（`^3.4.17` など）では、中に入っている版は分からない
+  - 12-30 に確かめた結果: 12 系の最新は 12.4.1 のまま（DOMPurify 3.4.17）で、条件は満たしていない。13.0.0（12-16）は DOMPurify を
+    含まないが、全体を書き直した版で source map も無い。上げるかは別に決める（下の「今後の候補」の「mermaid 13 系への更新」）
 
 ### リリース判定
 
@@ -107,8 +112,11 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   - 分かち書きのモデルの著作権表示: 同梱の `LICENSE-MIT` は許諾文だけで、著作権者（LegalForce, Inc.・LegalOn Technologies, Inc.）は
     取得の script が写していない `LICENSE` にしかない。dist の `_search/THIRD-PARTY-LICENSES.txt` と mikan の crate に入っていない
     （MIT は著作権表示を含めることを求める）
-  - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` が mikan で落ちる（crate の説明が非公開のモジュール
-    `engine`・`manifest`・`shard`・`tokenizer` へリンクしている 4 件）。CI では検査していない
+  - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --keep-going` が 5 つの crate の 15 件で落ちる（12-30 に数え直した。
+    `--keep-going` を付けないと最初に落ちた crate で止まり、残りが見えない）。CI では検査していない
+    - 非公開の項目へのリンク 11 件: setoka-core 5・mikan 4・setoka-render 2
+    - 閉じていない HTML タグ 2 件: mikan-wasm（`<docId>`・`<mark>` をバッククォートで囲んでいない）
+    - リンクになっていない URL 2 件: setoka-cli
   - 整形の冪等を確かめるテストは、書いた例の数件だけ（v0.23 Phase 111 のレビューでは約 2 万件の入力で確かめられた）
   - script の実行権限が外れても、その script を CI が実行するまで気付けない（v0.23 Phase 115）
   - 開発コンテナに wasm-bindgen-cli（0.2.130 は musl 版が要る）・binaryen・C++ のコンパイラ（fuzz）が無い
@@ -126,6 +134,12 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   - E5: 原稿の sha256 を 1 ページ 1 回にする（`SourceHash` を渡す）。静的ファイルの読み直しを減らす
   - docs・雛形・500 ページのプロジェクトで、全部の作り直し・2 回目以降・1 ページの変更・dev の 1 回の再ビルドの時間を測り、
     ROADMAP と docs「ビルドの仕組み」に記録する（10-07 見直しの F5 の一部）
+- 完了条件: 次のどの場合も、通常の再ビルドの出力が `--force` の出力とバイト単位で同じことを結合テストで確かめる
+  - 参照先だけを変えた: コード引用の `file=`・`include` のフェンス・API 仕様の `file:`・仕様の文書の中の外部ファイルへの `$ref`
+    （参照先がさらに別のファイルを参照する場合を含む）
+  - 原稿に直に書いた API 仕様から外部ファイルを参照し、そのファイルだけを変えた
+  - 参照先を消した・消したファイルを戻した（読めなかったことも依存として記録する。記録しないと、戻しても注記のままになる）
+  - 参照が無くなった・参照先の数が変わった
 - 判断点: 時間の出し方（`-v` のログ / 別のフラグ）/ インクルードのページのキャッシュの判定に何を入れるか
 - 非互換と注意: 本文のキャッシュの形式を変えれば `CACHE_FORMAT_VERSION` を上げる
 - 工数: 中
@@ -191,8 +205,9 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 - やること
   - 取得の script（`scripts/vendor-vaporetto-model.sh`）が、モデルのアーカイブの `LICENSE`（著作権者）も写し、mikan の crate と
     `_search/THIRD-PARTY-LICENSES.txt` に載せる
-  - mikan の crate の説明の非公開のモジュールへのリンクを直し、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` を
-    CI で検査する
+  - ワークスペース全体の rustdoc の警告（上の「現状の確認」の 15 件）を直し、
+    `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --keep-going` を CI で検査する。mikan と mikan-wasm のソースは
+    検索 wasm の入力なので、wasm の作り直しの前に直す
   - `cargo update`（範囲内）。Unicode のデータを持つ依存が上がったら `CACHE_FORMAT_VERSION` を上げる（dependency-update
     スキル）。comrak と DOMPurify の解除の条件（上）を確かめる
   - 検索 wasm と通知を作り直す（1 回）。mikan を 0.4.1 にする
@@ -293,6 +308,10 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
     GPL-3.0-or-later」。ELK を含まない tiny 版（`@mermaid-js/tiny`）は mindmap・architecture・KaTeX・
     遅延読み込みに対応しない。判断点は「12 の通常版 / tiny 版 / 11 のまま」と、見た目を tankan の SSR の図と
     そろえるか
+- **mermaid 13 系への更新**（v0.25 の候補。12-30 に見つけた）— 13.0.0（12-16）は全体を書き直した版。12-30 に tarball を見て確かめたこと:
+  `mermaid.min.js` は約 5.8 MB から約 2.7 MB に減り、DOMPurify を含まない（勧告の除外 2 件は不要になる）。source map が無いので、
+  中のパッケージとライセンス文を source map から集める `scripts/vendor-mermaid.sh` はそのままでは使えない。見た目・設定
+  （`mermaid-init.js`）・必要なブラウザの違いは調べていない
 - ~~**vaporetto 0.7 系への更新**~~ → v0.23 Phase 114（12-13。分かち書きは変わらなかった）（vaporetto に依存しモデルを同梱しているのは公開している mikan なので、mikan の版も上がる） — 0.7.0（10-24）はモデルの形式が変わり、同梱のモデル
   （vaporetto-models v0.5.0 の `bccwj-suw_c1.0`。0.6 の形式）を `model version mismatch` で読めない。
   モデルの差し替えと検索 wasm の作り直しが要るので、自動では上げず手動で行う（11-06。dependabot の
