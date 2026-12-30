@@ -82,6 +82,10 @@ pub const FMT: Rule = error("fmt");
 // --- spec-error の警告版（描画が注記へ縮退するだけのもの） ---
 pub const SPEC_WARNING: Rule = warning("spec-warning");
 
+// --- Mermaid の図の書き間違い（v0.24 Phase 117）。判定は tankan のパーサで、正しい図を誤りと報告する
+// ことがありうるので（計測では 0.5%）、error にせず `lintDisable`・行コメント・`lint.rules` で外せる warning にする ---
+pub const MERMAID_SYNTAX: Rule = warning("mermaid-syntax");
+
 // --- 外部リンクの到達性（`setoka check --external-links` の opt-in だけが出す）。
 // 相手側の都合で変わる情報なので error にはせず、`lintDisable` / 行コメント /
 // `lint.rules` で例外を通せる warning にする ---
@@ -126,6 +130,7 @@ pub const RULES: &[Rule] = &[
     SPEC_ERROR,
     FMT,
     SPEC_WARNING,
+    MERMAID_SYNTAX,
     EXTERNAL_LINK_BROKEN,
     ROUTE_CASE_CONFLICT,
     LINK_OUTSIDE_CONTENT,
@@ -149,6 +154,7 @@ pub const CHECK_ONLY: &[Rule] = &[
     SPEC_ERROR,
     FMT,
     SPEC_WARNING,
+    MERMAID_SYNTAX,
     EXTERNAL_LINK_BROKEN,
     ROUTE_CASE_CONFLICT,
     LINK_OUTSIDE_CONTENT,

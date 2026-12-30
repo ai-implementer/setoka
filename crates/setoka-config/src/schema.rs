@@ -411,6 +411,7 @@ pub const DISABLEABLE_RULES: &[&str] = &[
     "heading-level-skip",
     "katakana-choon",
     "link-outside-content",
+    "mermaid-syntax",
     "route-case-conflict",
     "spec-warning",
     "term-variant",

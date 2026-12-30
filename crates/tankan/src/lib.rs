@@ -41,7 +41,8 @@ pub fn detect(source: &str) -> DiagramKind {
 /// 未対応図種は [`Error::UnsupportedDiagram`]、対応図種内の未対応構文は
 /// [`Error::UnsupportedSyntax`]、書式誤りは [`Error::Parse`] を返す
 pub fn render_svg(source: &str, options: &Options) -> Result<String, Error> {
-    match detect(source) {
+    let kind = detect(source);
+    let result = match kind {
         DiagramKind::Sequence => sequence::render(source, options),
         DiagramKind::Flowchart => flowchart::render(source, options),
         DiagramKind::Class => class::render(source, options),
@@ -53,5 +54,7 @@ pub fn render_svg(source: &str, options: &Options) -> Result<String, Error> {
         DiagramKind::Timeline => timeline::render(source, options),
         DiagramKind::Packet => packet::render(source, options),
         kind => Err(Error::UnsupportedDiagram { kind }),
-    }
+    };
+    // mermaid では正しいが tankan が読めない書き方を、書き間違いと区別する
+    result.map_err(|e| common::unsupported::reclassify(kind, source, e))
 }

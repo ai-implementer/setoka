@@ -312,3 +312,41 @@ fn 断片の中のリンク切れの警告は_2_回目のビルドでも出る()
     let run = project.run(&["build"]).expect(0);
     assert!(!run.stderr.contains(warning), "{}", run.stderr);
 }
+
+/// Mermaid の図の書き間違いは check が warning で知らせ、抑制できる（v0.24 Phase 117）。lint は評価しないので、
+/// 抑制を「使われていない」と報告しない。Mermaid を無効にしたプロジェクトでは見ない
+#[test]
+fn check_は_mermaid_の図の書き間違いを知らせ_抑制できる() {
+    let project = Project::new();
+    let figure = "```mermaid\nflowchart TD\n    A[開始 --> B\n```\n";
+    project.write("content/flow.md", &format!("# 図\n\n{figure}"));
+    let run = project.run(&["check"]).expect(1);
+    assert!(
+        run.stdout.contains("warning[mermaid-syntax]") && run.stdout.contains("flow.md:3"),
+        "{}",
+        run.stdout
+    );
+    project.run(&["lint"]).expect(0);
+
+    project.write(
+        "content/flow.md",
+        &format!("---\nlintDisable: [mermaid-syntax]\n---\n\n# 図\n\n{figure}"),
+    );
+    project.run(&["check"]).expect(0);
+    project.run(&["lint"]).expect(0);
+
+    project.write("content/flow.md", &format!("# 図\n\n{figure}"));
+    project.write(
+        "setoka.toml",
+        "[site]\ntitle = \"テスト\"\n\n[markdown.mermaid]\nenabled = false\n",
+    );
+    project.run(&["check"]).expect(0);
+    // 無効にしたときに残っている抑制を「使われていない」と報告しない（PR #156 のレビュー指摘）
+    for text in [
+        format!("---\nlintDisable: [mermaid-syntax]\n---\n\n# 図\n\n{figure}"),
+        format!("# 図\n\n<!-- setoka-lint-disable-next-line mermaid-syntax -->\n{figure}"),
+    ] {
+        project.write("content/flow.md", &text);
+        project.run(&["check"]).expect(0);
+    }
+}

@@ -280,6 +280,10 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   日付演算は `common/date.rs`（依存なし）
 - corpus テストは `crates/tankan/tests/corpus/<図種>/*.mmd` 全件受理 ＋
   代表例の insta スナップショット
+- **`Error::Parse` は書き間違いだけに使う**（v0.24 Phase 117）。`setoka check` の `mermaid-syntax` と SSR の警告が利用者に知らせる。
+  mermaid では正しいが tankan が読めない書き方は `UnsupportedSyntax` にする。パーサが読めない行をすべて `Parse` で返した後、
+  `common/unsupported.rs` の `reclassify` が既知の書き方だけを分け直す（パーサに分岐を散らさない）。正しい図が書き間違いと
+  報告されたら、ここに書き方を足し、`tests/corpus/fallback/` に例を置く
 - **SVG のテーマ追従は `<style>` ＋ CSS 変数方式**（SVG 属性内の var() は仕様上不可）
 - **ユーザ指定色はインライン style 属性で直接埋める**（flowchart / state / ER / class の
   classDef / class(cssClass) / `:::` / style）

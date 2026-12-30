@@ -9,3 +9,4 @@ pub(crate) mod path;
 pub(crate) mod style;
 pub(crate) mod svg;
 pub(crate) mod text;
+pub(crate) mod unsupported;

@@ -20,6 +20,7 @@ mod css;
 mod error;
 mod highlight;
 mod llms;
+mod mermaidcheck;
 mod pipeline;
 mod shared;
 mod speccheck;
@@ -74,6 +75,7 @@ fn search_page_options(cfg: &setoka_config::Config) -> setoka_core::SearchPageOp
 }
 pub use context::toc_levels_problem;
 pub use llms::{generate_llms_full_txt, generate_llms_txt};
+pub use mermaidcheck::validate_mermaid;
 pub use pipeline::{
     LiveReloadMode, RenderCtx, RenderParams, RenderTimes, Unpublished, output_switches,
     render_site, unpublished_outputs, validate_pages,
