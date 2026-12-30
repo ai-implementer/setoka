@@ -1,194 +1,338 @@
-//! 文書の中の `$ref` の検査（[`crate::check`] の一部。v0.24 Phase 118）。
+//! 文書の中の `$ref` をたどる（v0.24 Phase 118）。別ファイルの読み込み（[`crate::render::load_documents`]）と、
+//! [`crate::check`] の参照の検査が共有する。
 //!
-//! 読み込んだ文書（メインと、`$ref` で届く別ファイル）の `$ref` をすべてたどり、次の 2 つを報告する。
+//! `$ref` を参照とみなすのは、仕様で参照を書ける場所（[`Node`] と [`Node::child`] の表）だけ。例や既定値・
+//! `x-` の拡張・知らないキーの中身はデータなので見ない。別ファイルは、参照で届いた所だけをたどる。検査の結果は
+//! 呼び出し側が直すべき誤りとして扱う（[`crate::Issue::fatal`]）ので、正しい文書を報告しないことを優先する
+//! （以前はキーの名前で除く作りで、Swagger 2.0 の `examples` や、データの中の `$ref` から読んだファイルまで
+//! 検査していた。PR #158 のレビュー指摘）。
+//!
+//! 検査が報告するもの:
 //!
 //! - **指す先が無い** — `#/components/schemas/Nope`・`common.yaml#/Nope`、基準のディレクトリの外を指すパス
 //! - **定義に行き着かない循環** — `A` の中身が `B` への `$ref`、`B` の中身が `A` への `$ref`。
 //!   `Node` の子が `Node` を指すような再帰の定義は正しい書き方なので報告しない
 //!
-//! 呼び出し側は直すべき誤りとして扱う（[`crate::Issue::fatal`]）ので、正しい文書を報告しないことを優先し、
-//! 参照かどうか決められないものは見ない:
-//!
-//! - 例や既定値の中の `$ref`（`example`・`const`・`enum`・`default`・配列の `examples`・Example Object の
-//!   `value`・`x-` の拡張）。データの一部で、参照ではない
-//! - `$anchor` を指す参照（`#User`）とリモートの参照（対応していない）
-//! - 文書の途中に `$id` があるスキーマの中（`#/…` の基準が `$id` のスキーマに変わる）
+//! `$anchor` を指す参照（`#User`）とリモートの参照は対応していないので見ない。文書の途中に `$id` があるスキーマの
+//! 中も見ない（参照の基準が `$id` のスキーマに変わる）
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::HashSet;
 
 use serde_json::Value;
 
 use crate::Issue;
 use crate::render::{DocSet, Located, locate, pointer_escape, ref_str};
 
-/// 値が「名前 → 中身」の表になるキー。表の中のキーは利用者が付けた名前なので、`default` や `x-…` でも
-/// 特別扱いしない（`responses` の `default`・`headers` の `x-rate-limit` など）
-const NAME_MAPS: &[&str] = &[
-    "properties",
-    "patternProperties",
-    "dependentSchemas",
-    "definitions",
-    "$defs",
-    "schemas",
-    "responses",
-    "parameters",
-    "requestBodies",
-    "headers",
-    "securitySchemes",
-    "securityDefinitions",
-    "links",
-    "callbacks",
-    "pathItems",
-    "webhooks",
-    "content",
-    "encoding",
-    "examples",
-];
+/// 文書の中の位置の種類。どのキーの下に何があるか（[`Node::child`]）を決める
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Node {
+    /// OpenAPI 3.x / Swagger 2.0 の文書全体
+    Document,
+    Components,
+    PathItem,
+    Operation,
+    Parameter,
+    RequestBody,
+    Response,
+    Header,
+    MediaType,
+    Encoding,
+    Callback,
+    Schema,
+    /// `$ref` は書けるが、中に参照の無いもの（Example・Link・Security Scheme）
+    Leaf,
+}
 
-/// 値がデータで、中の `$ref` が参照ではないキー
-const DATA_KEYS: &[&str] = &["example", "const", "enum", "default", "value"];
+/// キーの値の並び方
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    /// 値が 1 つ（配列なら要素のそれぞれ）
+    One,
+    /// 利用者が付けた名前 → 値 の表。名前は `default` や `x-…` のこともある
+    Named,
+    /// 決まった形の名前 → 値 の表で、`x-` は拡張（`paths`・操作の `responses`）
+    Patterned,
+}
+
+impl Node {
+    /// この位置の `key` の値の並び方と種類。参照を含みえないキーは `None`
+    fn child(self, key: &str) -> Option<(Shape, Node)> {
+        use Shape::{Named, One, Patterned};
+        Some(match (self, key) {
+            (Node::Document, "paths") => (Patterned, Node::PathItem),
+            (Node::Document, "webhooks") => (Named, Node::PathItem),
+            (Node::Document, "components") => (One, Node::Components),
+            // Swagger 2.0
+            (Node::Document, "definitions") => (Named, Node::Schema),
+            (Node::Document | Node::Components, "parameters") => (Named, Node::Parameter),
+            (Node::Document | Node::Components, "responses") => (Named, Node::Response),
+            (Node::Document, "securityDefinitions") => (Named, Node::Leaf),
+
+            (Node::Components, "schemas") => (Named, Node::Schema),
+            (Node::Components, "requestBodies") => (Named, Node::RequestBody),
+            (Node::Components, "headers") => (Named, Node::Header),
+            (Node::Components, "callbacks") => (Named, Node::Callback),
+            (Node::Components, "pathItems") => (Named, Node::PathItem),
+            (Node::Components, "examples" | "links" | "securitySchemes") => (Named, Node::Leaf),
+
+            (Node::PathItem, "parameters") => (One, Node::Parameter),
+            (
+                Node::PathItem,
+                "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace"
+                | "query",
+            ) => (One, Node::Operation),
+            (Node::PathItem, "additionalOperations") => (Named, Node::Operation),
+
+            (Node::Operation, "parameters") => (One, Node::Parameter),
+            (Node::Operation, "requestBody") => (One, Node::RequestBody),
+            (Node::Operation, "responses") => (Patterned, Node::Response),
+            (Node::Operation, "callbacks") => (Named, Node::Callback),
+
+            // `examples` は 3.x の Parameter・Header・Media Type では Example の表。Swagger 2.0 の Response の
+            // `examples` は例のデータなので、ここに無い
+            (Node::Parameter | Node::Header | Node::MediaType, "schema") => (One, Node::Schema),
+            (Node::Parameter | Node::Header | Node::MediaType, "examples") => (Named, Node::Leaf),
+            (Node::Parameter | Node::Header | Node::RequestBody | Node::Response, "content") => {
+                (Named, Node::MediaType)
+            }
+            (Node::Response, "schema") => (One, Node::Schema),
+            (Node::Response | Node::Encoding, "headers") => (Named, Node::Header),
+            (Node::Response, "links") => (Named, Node::Leaf),
+            (Node::MediaType, "itemSchema") => (One, Node::Schema),
+            (Node::MediaType, "encoding") => (Named, Node::Encoding),
+
+            (
+                Node::Schema,
+                "items"
+                | "prefixItems"
+                | "additionalItems"
+                | "additionalProperties"
+                | "unevaluatedItems"
+                | "unevaluatedProperties"
+                | "contains"
+                | "propertyNames"
+                | "contentSchema"
+                | "allOf"
+                | "anyOf"
+                | "oneOf"
+                | "not"
+                | "if"
+                | "then"
+                | "else",
+            ) => (One, Node::Schema),
+            (
+                Node::Schema,
+                "properties" | "patternProperties" | "dependentSchemas" | "dependencies"
+                | "definitions" | "$defs",
+            ) => (Named, Node::Schema),
+            _ => return None,
+        })
+    }
+}
 
 /// `$ref` 1 か所（文書キー・その `$ref` を持つオブジェクトのポインタ・書かれた文字列）
-struct RefSite<'a> {
-    doc: &'a str,
-    pointer: String,
-    target: &'a str,
+pub(crate) struct RefSite {
+    pub(crate) doc: String,
+    pub(crate) pointer: String,
+    pub(crate) target: String,
+    /// 指す先の種類（`$ref` を書いた場所の種類と同じ）
+    pub(crate) node: Node,
 }
 
-/// 読み込んだ文書の `$ref` を検査する。同じ文書の同じ参照は 1 回だけ、循環は 1 つにつき 1 回だけ報告する
-pub(crate) fn check(docs: &DocSet, main_key: &str) -> Vec<Issue> {
-    let mut sites = Vec::new();
-    // HashMap の順序は不定なので、メイン文書・ほかの文書（パスの順）に並べる
-    let mut keys: Vec<&String> = docs.docs.keys().collect();
-    keys.sort_by_key(|k| (k.as_str() != main_key, k.as_str()));
-    for key in keys {
-        walk(key, &docs.docs[key], String::new(), false, &mut sites);
+/// たどった値（アドレスと種類）。同じ値を 2 回たどらない
+pub(crate) type Visited = HashSet<(usize, Node)>;
+
+pub(crate) fn visit_key(value: &Value, node: Node) -> (usize, Node) {
+    (std::ptr::from_ref(value).addr(), node)
+}
+
+/// 文書 `doc` の `pointer` の値から、参照を書ける場所をたどって `$ref` を文書順に集める
+pub(crate) fn collect(
+    doc: &str,
+    root: &Value,
+    pointer: &str,
+    node: Node,
+    visited: &mut Visited,
+) -> Vec<RefSite> {
+    let mut out = Vec::new();
+    if let Some(value) = root.pointer(pointer)
+        && !is_rebased(root, pointer)
+    {
+        let mut path = pointer.to_string();
+        walk(doc, value, &mut path, node, visited, &mut out);
     }
-
-    // (文書, 参照の文字列) → 最初に出てきた場所
-    let mut missing: BTreeMap<(&str, &str), ()> = BTreeMap::new();
-    let mut looped: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut issues = Vec::new();
-    for site in &sites {
-        let place = place(site, main_key);
-        match locate(docs, site.doc, site.target) {
-            Located::Unresolved => {
-                if missing.insert((site.doc, site.target), ()).is_none() {
-                    issues.push(fatal(format!(
-                        "$ref {} の指す先がありません（{place}）",
-                        site.target
-                    )));
-                }
-            }
-            // パスの正規化の失敗（基準のディレクトリの外など）。ファイルの読み込みの失敗は
-            // check の本体が報告する
-            Located::BadPath(reason) => {
-                if missing.insert((site.doc, site.target), ()).is_none() {
-                    issues.push(fatal(format!(
-                        "$ref の解決に失敗しました: {reason}（{place}）"
-                    )));
-                }
-            }
-            Located::Found {
-                doc,
-                pointer,
-                value,
-            } => {
-                let start = (doc, pointer);
-                if let Some(members) = endless(docs, start, value)
-                    && !members.iter().any(|m| looped.contains(m))
-                {
-                    issues.push(fatal(format!(
-                        "$ref {} は循環していて、定義に行き着きません（{place}）",
-                        site.target
-                    )));
-                    looped.extend(members);
-                }
-            }
-            Located::Unsupported | Located::FailedFile(_) => {}
-        }
-    }
-    issues
+    out
 }
 
-fn fatal(message: String) -> Issue {
-    Issue {
-        message,
-        fatal: true,
-    }
-}
-
-/// 報告に添える場所（`場所: #/paths/~1users/get/…`。別ファイルならパスも）
-fn place(site: &RefSite<'_>, main_key: &str) -> String {
-    let doc = if site.doc == main_key { "" } else { site.doc };
-    format!("場所: {doc}#{}", site.pointer)
-}
-
-/// `start` から `$ref` だけをたどって循環するなら、循環の要素を返す（定義に行き着けば `None`）
-fn endless(docs: &DocSet, start: (String, String), value: &Value) -> Option<Vec<(String, String)>> {
-    let mut trail = vec![start];
-    let mut cur = value;
-    while let Some(r) = ref_str(cur) {
-        let base = &trail.last().expect("start を入れてある").0;
-        let Located::Found {
-            doc,
-            pointer,
-            value,
-        } = locate(docs, base, r)
-        else {
-            // 途中で切れているのは、その参照の場所で報告する
-            return None;
-        };
-        let next = (doc, pointer);
-        if let Some(i) = trail.iter().position(|seen| *seen == next) {
-            return Some(trail.split_off(i));
-        }
-        trail.push(next);
-        cur = value;
-    }
-    None
-}
-
-/// `v` の中の `$ref` を文書順に集める。`names` は `v` が「名前 → 中身」の表か
-fn walk<'a>(doc: &'a str, v: &'a Value, pointer: String, names: bool, out: &mut Vec<RefSite<'a>>) {
-    match v {
+fn walk(
+    doc: &str,
+    value: &Value,
+    path: &mut String,
+    node: Node,
+    visited: &mut Visited,
+    out: &mut Vec<RefSite>,
+) {
+    match value {
         Value::Object(map) => {
-            if !names {
-                if !pointer.is_empty() && map.get("$id").is_some_and(Value::is_string) {
-                    return;
-                }
-                if let Some(target) = ref_str(v) {
-                    out.push(RefSite {
-                        doc,
-                        pointer: pointer.clone(),
-                        target,
-                    });
-                }
+            if !visited.insert(visit_key(value, node))
+                || (!path.is_empty() && has_id(value) && node == Node::Schema)
+            {
+                return;
+            }
+            if let Some(target) = ref_str(value) {
+                out.push(RefSite {
+                    doc: doc.to_string(),
+                    pointer: path.clone(),
+                    target: target.to_string(),
+                    node,
+                });
+            }
+            // Callback は「式 → Path Item」の表そのもの
+            if node == Node::Callback {
+                each(
+                    doc,
+                    map,
+                    path,
+                    Shape::Patterned,
+                    Node::PathItem,
+                    visited,
+                    out,
+                );
+                return;
             }
             for (key, child) in map {
-                if !names && is_data(key, child) {
+                let Some((shape, child_node)) = node.child(key) else {
                     continue;
+                };
+                let len = path.len();
+                push(path, key);
+                match (shape, child) {
+                    (Shape::One, _) => walk(doc, child, path, child_node, visited, out),
+                    (_, Value::Object(names)) => {
+                        each(doc, names, path, shape, child_node, visited, out);
+                    }
+                    _ => {}
                 }
-                let child_names = !names && NAME_MAPS.contains(&key.as_str()) && child.is_object();
-                let at = format!("{pointer}/{}", pointer_escape(key));
-                walk(doc, child, at, child_names, out);
+                path.truncate(len);
             }
         }
         Value::Array(items) => {
             for (i, child) in items.iter().enumerate() {
-                walk(doc, child, format!("{pointer}/{i}"), false, out);
+                let len = path.len();
+                push(path, &i.to_string());
+                walk(doc, child, path, node, visited, out);
+                path.truncate(len);
             }
         }
         _ => {}
     }
 }
 
-/// `key` の値がデータか（中の `$ref` を参照とみなさない）
-fn is_data(key: &str, value: &Value) -> bool {
-    DATA_KEYS.contains(&key)
-        || key.starts_with("x-")
-        // JSON Schema の `examples` は値の配列。OpenAPI の `examples` は名前の表で、`$ref` を書ける
-        || (key == "examples" && value.is_array())
+/// 「名前 → 値」の表の値をそれぞれたどる
+fn each(
+    doc: &str,
+    names: &serde_json::Map<String, Value>,
+    path: &mut String,
+    shape: Shape,
+    node: Node,
+    visited: &mut Visited,
+    out: &mut Vec<RefSite>,
+) {
+    for (name, value) in names {
+        // 拡張と、Callback の表の `$ref`（文字列なので walk は何もしない）は値ではない
+        if matches!(shape, Shape::Patterned) && name.starts_with("x-") {
+            continue;
+        }
+        let len = path.len();
+        push(path, name);
+        walk(doc, value, path, node, visited, out);
+        path.truncate(len);
+    }
+}
+
+fn push(path: &mut String, key: &str) {
+    path.push('/');
+    path.push_str(&pointer_escape(key));
+}
+
+fn has_id(value: &Value) -> bool {
+    value.get("$id").is_some_and(Value::is_string)
+}
+
+/// `pointer` の値が、文書の途中の `$id` を持つスキーマの中（それ自身を含む）にあるか。
+/// そこに書かれた参照の基準は、文書ではなく `$id` のスキーマになる
+fn is_rebased(root: &Value, pointer: &str) -> bool {
+    pointer
+        .match_indices('/')
+        .skip(1)
+        .map(|(i, _)| &pointer[..i])
+        .chain((!pointer.is_empty()).then_some(pointer))
+        .any(|p| root.pointer(p).is_some_and(has_id))
+}
+
+/// 読み込んだ文書の `$ref` を検査する。同じ文書の同じ参照は 1 回だけ、循環は 1 つにつき 1 回だけ報告する
+pub(crate) fn check(docs: &DocSet, main_key: &str) -> Vec<Issue> {
+    let mut reported: HashSet<(&str, &str)> = HashSet::new();
+    let mut settled = HashSet::new();
+    let mut issues = Vec::new();
+    for site in &docs.sites {
+        let message = match locate(docs, &site.doc, &site.target) {
+            Located::Unresolved => format!("$ref {} の指す先がありません", site.target),
+            // パスの正規化の失敗（基準のディレクトリの外など）。ファイルの読み込みの失敗は
+            // check の本体が報告する
+            Located::BadPath(reason) => format!("$ref の解決に失敗しました: {reason}"),
+            Located::Found { doc, pointer, .. } => {
+                if !is_endless(docs, (doc, pointer), &mut settled) {
+                    continue;
+                }
+                format!("$ref {} は循環していて、定義に行き着きません", site.target)
+            }
+            Located::Unsupported | Located::FailedFile(_) => continue,
+        };
+        if reported.insert((&site.doc, &site.target)) {
+            let doc = if site.doc == main_key { "" } else { &site.doc };
+            issues.push(Issue {
+                message: format!("{message}（場所: {doc}#{}）", site.pointer),
+                fatal: true,
+            });
+        }
+    }
+    issues
+}
+
+/// `start` から `$ref` だけをたどって、まだ報告していない循環に入るか。たどった所は `settled` に残し、
+/// 次からはそこで止める（1 つの参照を 1 回しかたどらないので、長い一本道でも参照の数に比例する）
+fn is_endless(
+    docs: &DocSet,
+    start: (String, String),
+    settled: &mut HashSet<(String, String)>,
+) -> bool {
+    let mut trail: HashSet<(String, String)> = HashSet::new();
+    let mut at = start;
+    let endless = loop {
+        if settled.contains(&at) {
+            break false;
+        }
+        let Some(root) = docs.docs.get(&at.0) else {
+            break false;
+        };
+        let next = match root.pointer(&at.1).and_then(ref_str) {
+            // 途中の `$id` の中の参照は基準が変わるので、行き先を決められない
+            Some(r) if !is_rebased(root, &at.1) => match locate(docs, &at.0, r) {
+                Located::Found { doc, pointer, .. } => (doc, pointer),
+                // 途中で切れているのは、その参照の場所で報告する
+                _ => break false,
+            },
+            _ => break false,
+        };
+        trail.insert(std::mem::replace(&mut at, next));
+        if trail.contains(&at) {
+            break true;
+        }
+    };
+    settled.insert(at);
+    settled.extend(trail);
+    endless
 }
 
 #[cfg(test)]
@@ -335,5 +479,110 @@ mod tests {
         let html = crate::render(SpecKind::JsonSchema, source, None, &NoFiles).html;
         assert!(html.contains("郵便番号"), "{html}");
         assert!(!html.contains("未解決"), "{html}");
+    }
+
+    // --- 以下は PR #158 のレビュー指摘 ---
+
+    /// 戻す前の文字列と同じ名前の定義があっても、戻した名前の定義を指す
+    #[test]
+    fn パーセントエンコードは先に戻す() {
+        let source = "$defs:\n  \"a b\": {title: 空白, type: string}\n  \"a%20b\": {title: 記号, type: integer}\n\
+                      properties:\n  user: {$ref: \"#/$defs/a%20b\"}\n";
+        assert!(schema(source).is_empty());
+        let html = crate::render(SpecKind::JsonSchema, source, None, &NoFiles).html;
+        assert!(
+            html.contains("string") && !html.contains("integer"),
+            "{html}"
+        );
+        assert_eq!(schema("$ref: \"#%2F$defs%2FNope\"\n").len(), 1);
+        // ファイルのパスも戻す
+        let files = MapFiles(HashMap::from([("my file.yaml", "A: {type: string}\n")]));
+        let source = "properties: {a: {$ref: \"my%20file.yaml#/A\"}}\n";
+        assert!(messages(SpecKind::JsonSchema, source, &files).is_empty());
+    }
+
+    /// 途中の `$id` の中の参照は基準が変わるので、文書の先頭から数えて循環と決めない
+    #[test]
+    fn 途中の_id_の中の参照を循環としない() {
+        let source = concat!(
+            "properties: {user: {$ref: \"#/$defs/A\"}}\n$defs:\n  A:\n",
+            "    $id: https://example.org/subschema\n    $ref: \"#/$defs/A\"\n",
+            "    $defs: {A: {type: string}}\n",
+        );
+        assert!(schema(source).is_empty());
+        // 途中の `$id` の内側を直に指しても同じ
+        let inner = source.replace("\"#/$defs/A\"}}", "\"#/$defs/A/$defs/B\"}}")
+            + "      B: {$ref: \"#/$defs/None\"}\n";
+        let inner = inner.replace(
+            "$defs: {A: {type: string}}\n",
+            "$defs:\n      A: {type: string}\n",
+        );
+        assert!(schema(&inner).is_empty(), "{inner}");
+    }
+
+    /// データの中の `$ref` のファイルは読まない（読めなくても、読めた中身が壊れていても報告しない）
+    #[test]
+    fn データの中の参照のファイルを読まない() {
+        struct Panics;
+        impl SpecFiles for Panics {
+            fn read(&self, rel: &str) -> Result<String, String> {
+                panic!("{rel} を読んだ")
+            }
+        }
+        for source in [
+            "default: {$ref: \"data.json#/name\"}\n",
+            "properties: {a: {example: {$ref: \"data.json\"}}}\n",
+            "note: {$ref: \"data.json\"}\n",
+        ] {
+            assert!(messages(SpecKind::JsonSchema, source, &Panics).is_empty());
+            crate::render(SpecKind::JsonSchema, source, None, &Panics);
+        }
+    }
+
+    /// 別ファイルは、参照で届いた所だけを見る。届いた所は、キーの名前に依らず見る
+    #[test]
+    fn 別ファイルは届いた所だけを見る() {
+        let files = MapFiles(HashMap::from([(
+            "common.yaml",
+            "default: {properties: {a: {$ref: \"#/x-shared/A\"}}}\nx-shared: {A: {$ref: \"#/Gone\"}}\nOther: {$ref: \"#/Unused\"}\n",
+        )]));
+        let got = messages(
+            SpecKind::JsonSchema,
+            "$ref: \"common.yaml#/default\"\n",
+            &files,
+        );
+        assert_eq!(
+            got,
+            ["$ref #/Gone の指す先がありません（場所: common.yaml#/x-shared/A）"]
+        );
+    }
+
+    /// Swagger 2.0 のレスポンスの `examples` は例のデータ。3.x の Media Type の `examples` は Example の表
+    #[test]
+    fn swagger_2_の_examples_はデータ() {
+        let v2 = concat!(
+            "swagger: \"2.0\"\ninfo: {title: t, version: \"1\"}\npaths:\n  /u:\n    get:\n      responses:\n",
+            "        \"200\":\n          description: ok\n          schema: {$ref: \"#/definitions/U\"}\n",
+            "          examples: {application/json: {$ref: \"#/data\"}}\n",
+        );
+        let got = messages(SpecKind::OpenApi, v2, &NoFiles);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("#/definitions/U"), "{got:?}");
+        let v3 = "components: {responses: {R: {content: {application/json: {examples: {e: {$ref: \"#/nope\"}}}}}}}\n";
+        assert_eq!(openapi(v3).len(), 1);
+    }
+
+    /// 長い一本道の参照でも、参照の数に比例する時間で終わる（以前は 1,200 個で約 3.5 秒）
+    #[test]
+    fn 長い一本道の参照をたどれる() {
+        let n = 20_000;
+        let mut source = String::from("$defs:\n");
+        for i in 0..n {
+            source.push_str(&format!("  D{i}: {{$ref: \"#/$defs/D{}\"}}\n", i + 1));
+        }
+        let end = source.clone() + &format!("  D{n}: {{type: string}}\n");
+        assert!(schema(&end).is_empty());
+        let looped = source + &format!("  D{n}: {{$ref: \"#/$defs/D0\"}}\n");
+        assert_eq!(schema(&looped).len(), 1);
     }
 }
