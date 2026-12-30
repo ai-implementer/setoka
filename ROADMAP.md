@@ -163,7 +163,7 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 - 非互換と注意: 本文のキャッシュの形式を変えれば `CACHE_FORMAT_VERSION` を上げる
 - 工数: 中
 
-### 117 Mermaid の書き間違いの check ⬜
+### 117 Mermaid の書き間違いの check ✅
 
 **概要**: client 描画の Mermaid の図を tankan で読み、書き間違い（`Error::Parse`）を `setoka check` の診断にする。tankan が
 未対応の書き方は報告しない。最初に誤検出の率を測り、高ければこの Phase を v0.25 の候補に戻す。
@@ -190,6 +190,8 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   - mindmap・timeline・packet の書き間違いは見つけられない（tankan が寛容に読むため）
 - 結果: 分け直しは `crates/tankan/src/common/unsupported.rs` の 1 か所（パースに失敗した後だけ通るので、描ける図の SVG は変わらない）。
   SSR の図でも、正しい図に出ていた構文エラーの警告が出なくなる。client・ssr のどちらでも検査する。tankan は 0.2.4
+  - PR #156 のレビューで直したこと: コメントの中の引用符で判定が変わる・取り込んだ Markdown 断片の中の図を見ない・Mermaid を
+    無効にすると残った抑制が未使用と報告される・空の図にコメントがあると誤警告になる
 - 非互換と注意: 既存の原稿で書き間違いが見つかると check が終了コード 1 になる
 - 工数: 中
 
@@ -201,6 +203,8 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 - 現状: 下の「今後の候補」の「API 仕様の検査で文書の中の参照も見る」。今は描画で注記になるだけ
 - やること: amanatsu の `check` に参照の解決を足し、`spec-error` / `spec-warning` の診断にする（setoka-render の
   `speccheck.rs`）。参照ファイルの上限に読めなかったファイルを数えるかも決める。amanatsu を 0.3.0 にする
+  - 取り込んだ Markdown 断片（` ```include `）の中の API 仕様も検査する（今は原稿だけを見る。Phase 117 の PR #156 のレビューで
+    Mermaid の同じ漏れが見つかり、こちらにもあると分かった）
 - 判断点: 指す先の無い参照を error にするか / 循環を誤りにするか（JSON Schema では再帰の定義は正しい書き方）
 - 非互換と注意: 既存の API 仕様で見つかると check が終了コード 1 になる / amanatsu 0.3.0 の `check` の結果が増える
 - 工数: 中
@@ -324,7 +328,7 @@ PR #53 のレビュアー側の協議で提案され、こちらの 3 人格の�
   違いで直す所が多い
   - あわせて、e2e を docs ゲート（`scripts/docs-gates.sh`）と同じくスクリプトにして、ci.yml と verify スキルから呼ぶか
     決める（v0.22 Phase 107 で延期した。verify スキルの 6 節は今も ci.yml の e2e の一部を手で写している）
-- **client 描画の Mermaid の書き間違いを check で報告する**（v0.24 Phase 117。v0.23 の計画で v0.24 へ移した（11-30 に確定）。setoka-core は tankan に依存できないので、検査は setoka-render 側に置き `rules::CHECK_ONLY` に足す。mermaid の版の判断（v0.23 Phase 115）の後）（v0.19 Phase 85 から移した）— 今は
+- ~~**client 描画の Mermaid の書き間違いを check で報告する**~~ → v0.24 Phase 117（12-30。`mermaid-syntax`）（v0.23 の計画で v0.24 へ移した（11-30 に確定）。setoka-core は tankan に依存できないので、検査は setoka-render 側に置き `rules::CHECK_ONLY` に足す。mermaid の版の判断（v0.23 Phase 115）の後）（v0.19 Phase 85 から移した）— 今は
   既定の client では build も check も何も言わない。tankan のパースだけ通し、未対応
   （`is_unsupported`）以外の構文エラーを抑制できる warning で報告する案。tankan が未対応の
   書き方を誤りとして報告しないよう、切り分け方を決めてから扱う
