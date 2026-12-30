@@ -22,7 +22,7 @@ use crate::assets;
 use crate::context::{NavCtx, NavOrder, NavTrails, PageCtx, SiteCtx, build_breadcrumbs};
 use crate::error::RenderError;
 use crate::shared::RenderShared;
-use crate::urls::UrlResolver;
+use crate::urls::{PageUrls, UrlResolver};
 
 /// サイト単位の生成物（[`SiteOutput`]）を今回出すかの入力を、設定と実行の文脈から作る。
 ///
@@ -346,11 +346,12 @@ pub fn render_site(params: &RenderParams) -> Result<RenderTimes, RenderError> {
                     None => {
                         tracing::info!(page = %page.rel.display(), "レンダ");
                         let renderer = shared.highlighter.page_renderer().for_page(&page.rel);
+                        let urls = PageUrls::new(&resolver);
                         let rendered = setoka_core::render_body_html(
                             page,
                             &md_opts,
                             &renderer,
-                            &resolver,
+                            &urls,
                             Some(&rc.root),
                         )?;
                         let fallback = renderer.mermaid_fallback_occurred();
@@ -359,11 +360,12 @@ pub fn render_site(params: &RenderParams) -> Result<RenderTimes, RenderError> {
                         // 記録するので、必ず合わせて見る（片方だけだと参照先を変えても古い本文が残る）。
                         // 次のページはキャッシュせず、毎回描画する:
                         // - 読めない参照がある（ファイルを置けば反映される）
-                        // - 外部ファイルを読み、警告が出た（原因が原稿の外にあることが多く、
+                        // - 外部ファイルを読み、警告が出た（コードブロックの警告は renderer、リンク切れは
+                        //   urls が覚える。描画中に警告を出すコードを足したら、必ずここで見る。原因が原稿の外にあることが多く、
                         //   キャッシュすると 2 回目から黙る）
                         let mut deps = rendered.file_deps;
                         deps.merge(renderer.file_deps());
-                        let silent = deps.is_empty() || !renderer.warned();
+                        let silent = deps.is_empty() || !(renderer.warned() || urls.warned());
                         let key = deps.into_cache_key().filter(|_| silent);
                         if let (Some(cache), Some(deps)) = (ctx.cache, key) {
                             cache.store_body(

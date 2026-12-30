@@ -144,19 +144,26 @@ impl SyntectCodeRenderer {
 
     /// syntect ハイライト。言語トークンが無い / 未知なら、引用元ファイルの
     /// 拡張子で構文を引く（` ```file="src/api.rs" ` のような言語省略に対応）
-    fn highlight_for(&self, lang: Option<&str>, path: Option<&str>, code: &str) -> Option<String> {
-        let by_lang = lang.and_then(|l| self.highlight(l, code));
+    /// 警告をログに出したら `warned` を立てる
+    fn highlight_for(
+        &self,
+        lang: Option<&str>,
+        path: Option<&str>,
+        code: &str,
+        warned: &Cell<bool>,
+    ) -> Option<String> {
+        let by_lang = lang.and_then(|l| self.highlight(l, code, warned));
         if by_lang.is_some() {
             return by_lang;
         }
         let ext = path.and_then(|p| p.rsplit_once('.')).map(|(_, ext)| ext)?;
-        self.highlight(ext, code)
+        self.highlight(ext, code, warned)
     }
 
     /// syntect ハイライト（CSS クラス出力の一括 HTML）。
     /// ハイライト無効・未知の言語・失敗は `None`
     /// （呼び出し側がプレーン表示へフォールバックする）
-    fn highlight(&self, lang: &str, code: &str) -> Option<String> {
+    fn highlight(&self, lang: &str, code: &str, warned: &Cell<bool>) -> Option<String> {
         let syntax_set = self.syntax_set.as_ref()?;
         let syntax = syntax_set.find_syntax_by_token(lang)?;
         let mut generator =
@@ -164,6 +171,7 @@ impl SyntectCodeRenderer {
         for line in LinesWithEndings::from(code) {
             if let Err(e) = generator.parse_html_for_line_which_includes_newline(line) {
                 // ハイライト失敗でビルドは止めず、プレーン表示へフォールバック
+                warned.set(true);
                 tracing::warn!(lang, error = %e, "ハイライトに失敗したためプレーン表示にする");
                 return None;
             }
@@ -406,7 +414,9 @@ impl CodeBlockRenderer for PageCodeRenderer<'_> {
             .line_numbers
             .unwrap_or(self.shared.line_numbers_default);
         let include_path = meta.include.as_ref().map(|s| s.path.as_str());
-        let highlighted = self.shared.highlight_for(lang, include_path, code);
+        let highlighted = self
+            .shared
+            .highlight_for(lang, include_path, code, &self.warned);
         // ハイライトできない（言語なし・未知の言語）場合、メタも行番号も無ければ
         // 従来どおりパーサ既定の <pre><code> に任せる。指定があるときだけ
         // エスケープ済みプレーン本文を同じ構造で描画してメタを機能させる

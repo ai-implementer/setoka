@@ -291,3 +291,24 @@ fn 読めない参照の警告は_2_回目のビルドでも出る() {
         assert!(run.stderr.contains("段階ごとの時間"), "{}", run.stderr);
     }
 }
+
+/// 取り込んだ Markdown 断片の中のリンク切れの警告は、2 回目以降のビルドでも出る（外部ファイルを読むページも
+/// 本文をキャッシュするようにしたとき、2 回目から黙っていた。PR #154 のレビュー指摘）
+#[test]
+fn 断片の中のリンク切れの警告は_2_回目のビルドでも出る() {
+    let project = Project::new();
+    project.write("snippets/note.md", "[無いページ](missing.md)\n");
+    project.write(
+        "content/fragment.md",
+        "# 断片\n\n```include file=\"snippets/note.md\"\n```\n",
+    );
+    let warning = "リンク先の Markdown が見つかりません";
+    for turn in 1..=2 {
+        let run = project.run(&["build"]).expect(0);
+        assert!(run.stderr.contains(warning), "{turn} 回目: {}", run.stderr);
+    }
+    // 断片を直せば警告は消える
+    project.write("snippets/note.md", "[トップ](index.md)\n");
+    let run = project.run(&["build"]).expect(0);
+    assert!(!run.stderr.contains(warning), "{}", run.stderr);
+}

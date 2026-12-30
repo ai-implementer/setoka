@@ -7,6 +7,7 @@
 //! 変換点。`routes` の HashMap は生 route をキーに持ち、`page_url` / `md_url` と
 //! `rewrite` の返り値だけがエンコード済み（[`UrlResolver::base`] は設定値そのまま）。
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use setoka_core::urlpath::{
@@ -87,6 +88,40 @@ impl UrlResolver {
 
 impl UrlRewriter for UrlResolver {
     fn rewrite(&self, page: &Page, url: &str) -> Option<String> {
+        self.rewrite_noting(page, url, &Cell::new(false))
+    }
+}
+
+/// 1 ページの描画に使う [`UrlRewriter`]。リンク切れの警告を出したかを覚える（外部ファイルを読むページは、
+/// 警告が出たら本文をキャッシュしない。PR #154 のレビュー指摘）
+pub(crate) struct PageUrls<'a> {
+    resolver: &'a UrlResolver,
+    warned: Cell<bool>,
+}
+
+impl<'a> PageUrls<'a> {
+    pub(crate) fn new(resolver: &'a UrlResolver) -> Self {
+        Self {
+            resolver,
+            warned: Cell::new(false),
+        }
+    }
+
+    /// 描画中に警告をログに出したか
+    pub(crate) fn warned(&self) -> bool {
+        self.warned.get()
+    }
+}
+
+impl UrlRewriter for PageUrls<'_> {
+    fn rewrite(&self, page: &Page, url: &str) -> Option<String> {
+        self.resolver.rewrite_noting(page, url, &self.warned)
+    }
+}
+
+impl UrlResolver {
+    /// 本文のリンクの書き換え。警告をログに出したら `warned` を立てる
+    fn rewrite_noting(&self, page: &Page, url: &str, warned: &Cell<bool>) -> Option<String> {
         // 分類はリンク検査（setoka-core の `linkcheck::check_one`）と同じ `classify_link`（R5）
         match classify_link(url) {
             // フラグメントのみ・スキーム付き（外部リンク等）は触らない。ディレクトリ風の
@@ -111,6 +146,7 @@ impl UrlRewriter for UrlResolver {
                 let route = match self.routes.get(&resolved) {
                     Some(route) => route.clone(),
                     None => {
+                        warned.set(true);
                         tracing::warn!(
                             from = %page.rel.display(),
                             to = url,

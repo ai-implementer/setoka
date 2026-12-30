@@ -343,7 +343,8 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   `PageCacheEntry::body_deps`）。**描画中にファイルを読むコードを足すときは `FileDeps` の `read_*` を通す**（直に読むと、
   参照先を変えても古い本文が残る）。記録は core の断片の展開（`RenderedBody::file_deps`）と setoka-render のコード
   ブロック（`PageCodeRenderer::file_deps`）の 2 か所にあり、`pipeline.rs` が合わせて見る。読めない参照があるページと、
-  外部ファイルを読んで警告が出たページはキャッシュしない（2 回目から警告が黙るため）
+  外部ファイルを読んで警告が出たページはキャッシュしない（2 回目から警告が黙るため）。描画中に警告を出すコードを足すときは、
+  出したことを `PageCodeRenderer::warned` か `PageUrls::warned` に残す（リンク切れの警告を見落としていた。PR #154 のレビュー指摘）
 - **検索 tf のキャッシュはページ source ハッシュ ＋ インクルード参照先の内容ハッシュで
   判定する**（`PageCacheEntry::search_deps_sha256`。参照先だけの編集で検索結果が古いまま
   残る不具合の修正）
