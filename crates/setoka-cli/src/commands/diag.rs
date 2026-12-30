@@ -49,7 +49,7 @@ pub fn config_diagnostics(rc: &setoka_config::ResolvedConfig) -> Vec<Diagnostic>
 /// `unused-lint-suppression` にならないようにする（[`Evaluates`]）
 pub fn lint_options(rc: &setoka_config::ResolvedConfig, evaluates: Evaluates) -> LintOptions {
     use setoka_core::rules;
-    let unevaluated_rules = match evaluates {
+    let mut unevaluated_rules: std::collections::BTreeSet<String> = match evaluates {
         Evaluates::Lint => rules::CHECK_ONLY.iter().map(|r| r.id.to_string()).collect(),
         Evaluates::Check {
             external_links: false,
@@ -58,6 +58,11 @@ pub fn lint_options(rc: &setoka_config::ResolvedConfig, evaluates: Evaluates) ->
             external_links: true,
         } => std::collections::BTreeSet::new(),
     };
+    // Mermaid が無効なら図を検査しない（`collect`）。抑制を残したまま無効にしても、未使用と報告しない
+    // （PR #156 のレビュー指摘）
+    if !rc.config.markdown.mermaid.enabled {
+        unevaluated_rules.insert(rules::MERMAID_SYNTAX.id.to_string());
+    }
     LintOptions {
         max_directory_depth: rc.config.lint.max_directory_depth,
         terms: rc.config.lint.terms.clone(),

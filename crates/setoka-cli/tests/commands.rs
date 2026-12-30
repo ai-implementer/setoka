@@ -341,4 +341,12 @@ fn check_は_mermaid_の図の書き間違いを知らせ_抑制できる() {
         "[site]\ntitle = \"テスト\"\n\n[markdown.mermaid]\nenabled = false\n",
     );
     project.run(&["check"]).expect(0);
+    // 無効にしたときに残っている抑制を「使われていない」と報告しない（PR #156 のレビュー指摘）
+    for text in [
+        format!("---\nlintDisable: [mermaid-syntax]\n---\n\n# 図\n\n{figure}"),
+        format!("# 図\n\n<!-- setoka-lint-disable-next-line mermaid-syntax -->\n{figure}"),
+    ] {
+        project.write("content/flow.md", &text);
+        project.run(&["check"]).expect(0);
+    }
 }

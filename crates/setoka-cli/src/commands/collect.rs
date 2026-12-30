@@ -120,7 +120,7 @@ pub(crate) fn collect(
         diags.extend(setoka_render::validate_api_specs(pages, root, opts));
         // Mermaid の図の書き間違い（client・ssr のどちらでも）
         if rc.config.markdown.mermaid.enabled {
-            diags.extend(setoka_render::validate_mermaid(pages, opts));
+            diags.extend(setoka_render::validate_mermaid(pages, root, opts));
         }
     }
     // 内部リンク・アンカー（外部リンクの出現箇所は捨てずに受け取る）。

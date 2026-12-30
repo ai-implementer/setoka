@@ -28,19 +28,26 @@ pub(crate) fn reclassify(kind: DiagramKind, source: &str, error: Error) -> Error
 
 /// `line` 行目（1 始まり）が使っている未対応の書き方の名前
 fn construct(kind: DiagramKind, source: &str, line: usize, message: &str) -> Option<&'static str> {
-    let text = trim_line(source.lines().nth(line.checked_sub(1)?)?);
+    // コメント・ディレクティブ・frontmatter は図の中身ではないので、引用符や括弧を数えない
+    // （PR #156 のレビュー指摘。コメントの引用符で判定が変わっていた）
+    let body: Vec<(usize, &str)> = lines(source)
+        .filter_map(|l| match l {
+            Line::Body { no, text, .. } => Some((no, text)),
+            Line::Frontmatter { .. } => None,
+        })
+        .collect();
+    let at = body.iter().position(|&(no, _)| no == line)?;
+    let body: Vec<&str> = body.into_iter().map(|(_, text)| text).collect();
+    let text = body[at];
     // どの図種でも書けるもの
-    if in_accessibility(source, line, text) {
+    if in_accessibility(&body, at) {
         return Some("accTitle / accDescr");
     }
-    if in_multiline_text(source, line, '"') || in_multiline_text(source, line, '`') {
+    if in_multiline_text(&body, at, '"') || in_multiline_text(&body, at, '`') {
         return Some("複数行の文字列");
     }
     // ヘッダだけの図（mermaid は空の図として描く）
-    if lines(source)
-        .filter(|l| matches!(l, Line::Body { .. }))
-        .count()
-        == 1
+    if body.len() == 1
         && matches!(
             text,
             "gantt" | "pie" | "timeline" | "packet" | "packet-beta"
@@ -59,24 +66,24 @@ fn construct(kind: DiagramKind, source: &str, line: usize, message: &str) -> Opt
         DiagramKind::Timeline if text.starts_with("timeline ") => Some("timeline の行の続き"),
         DiagramKind::Mindmap if text.starts_with("mindmap ") => Some("mindmap の行の続き"),
         // `root((` のように、括弧を次の行で閉じるノード
-        DiagramKind::Mindmap => in_multiline_brackets(source, line).then_some("複数行のノード"),
+        DiagramKind::Mindmap => in_multiline_brackets(&body, at).then_some("複数行のノード"),
         _ => None,
     }
 }
 
 /// `accTitle: …`・`accDescr: …`・`accDescr { … }`（複数行）
-fn in_accessibility(source: &str, line: usize, text: &str) -> bool {
+fn in_accessibility(body: &[&str], at: usize) -> bool {
     let is_acc = |t: &str| {
         ["accTitle", "accDescr"].iter().any(|k| {
             t.strip_prefix(k)
                 .is_some_and(|rest| rest.trim_start().starts_with([':', '{']))
         })
     };
-    if is_acc(text) {
+    if is_acc(body[at]) {
         return true;
     }
     let mut open = false;
-    for t in source.lines().take(line - 1).map(trim_line) {
+    for t in &body[..at] {
         if open {
             open = !t.contains('}');
         } else {
@@ -86,14 +93,12 @@ fn in_accessibility(source: &str, line: usize, text: &str) -> bool {
     open
 }
 
-/// `line` 行目が、`quote` で囲んだ複数行にまたがる文字列の中（開く行・閉じる行を含む）にあるか。
+/// `at` 番目の行が、`quote` で囲んだ複数行にまたがる文字列の中（開く行・閉じる行を含む）にあるか。
 /// 引用符が全体で奇数個なら閉じ忘れなので、書き間違いのまま残す
-fn in_multiline_text(source: &str, line: usize, quote: char) -> bool {
-    let count = |t: &str| t.matches(quote).count();
+fn in_multiline_text(body: &[&str], at: usize, quote: char) -> bool {
+    let count = |lines: &[&str]| -> usize { lines.iter().map(|t| t.matches(quote).count()).sum() };
     let odd = |n: usize| n % 2 == 1;
-    let before: usize = source.lines().take(line - 1).map(count).sum();
-    let here = source.lines().nth(line - 1).map_or(0, count);
-    !odd(count(source)) && (odd(before) || odd(here))
+    !odd(count(body)) && (odd(count(&body[..at])) || odd(count(&body[at..=at])))
 }
 
 fn flowchart(text: &str) -> Option<&'static str> {
@@ -228,18 +233,20 @@ fn gantt(text: &str, message: &str) -> Option<&'static str> {
         .then_some("長さ 0 のタスク")
 }
 
-/// `line` 行目が、前の行で開いて後の行で閉じる括弧の中にあるか。全体で開きと閉じの数が合わなければ
+/// `at` 番目の行が、前の行で開いて後の行で閉じる括弧の中にあるか。全体で開きと閉じの数が合わなければ
 /// 閉じ忘れなので、書き間違いのまま残す
-fn in_multiline_brackets(source: &str, line: usize) -> bool {
-    let depth = |t: &str| {
-        t.chars().fold(0i64, |n, c| match c {
-            '(' | '[' | '{' => n + 1,
-            ')' | ']' | '}' => n - 1,
-            _ => n,
-        })
+fn in_multiline_brackets(body: &[&str], at: usize) -> bool {
+    let depth = |lines: &[&str]| {
+        lines
+            .iter()
+            .flat_map(|t| t.chars())
+            .fold(0i64, |n, c| match c {
+                '(' | '[' | '{' => n + 1,
+                ')' | ']' | '}' => n - 1,
+                _ => n,
+            })
     };
-    let before: i64 = source.lines().take(line - 1).map(depth).sum();
-    before > 0 && depth(source) == 0
+    depth(&body[..at]) > 0 && depth(body) == 0
 }
 
 #[cfg(test)]
@@ -270,6 +277,25 @@ mod tests {
             let e = error(source);
             assert!(!e.is_unsupported(), "{source}\n→ {e}");
         }
+    }
+
+    /// コメントの中の引用符・括弧は数えない（PR #156 のレビュー指摘）
+    #[test]
+    fn コメントの中の引用符と括弧で判定が変わらない() {
+        // 書き間違いは、引用符を含むコメントがあっても書き間違いのまま
+        let e = error("flowchart TD\n    %% \"A\n    A[開始 --> B\n    %% B\"\n");
+        assert!(!e.is_unsupported(), "{e}");
+        let e = error("mindmap\n  %% (\n  A\n  B\n  %% )\n");
+        assert!(!e.is_unsupported(), "{e}");
+        let e = error("%%{init: {\"a\": 1}}%%\nflowchart TD\n    %% \"\n    A[\"開始] --> B\n");
+        assert!(!e.is_unsupported(), "{e}");
+        // 正しい複数行の文字列は、引用符が 1 つのコメントがあっても未対応のまま
+        let e = error("flowchart TD\n    %% \"\n    A[\"1 行目\n    2 行目\"] --> B\n");
+        assert!(e.is_unsupported(), "{e}");
+        let e = error(
+            "---\ntitle: 5\" の画面\n---\nflowchart TD\n    A[\"1 行目\n    2 行目\"] --> B\n",
+        );
+        assert!(e.is_unsupported(), "{e}");
     }
 
     #[test]
