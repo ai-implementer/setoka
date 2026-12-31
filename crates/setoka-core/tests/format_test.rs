@@ -701,3 +701,32 @@ fn 用語辞書の検査の結果が変わる文字参照は整形しない() {
     assert_eq!(format(src), src);
     assert_eq!(format("* C&#43;\n"), "- C+\n");
 }
+
+/// 警告の数と表記が同じでも、抑制する行や置き換えの候補が変わるなら整形しない（PR #163 のレビュー指摘）
+#[test]
+fn 警告の行や候補が変わる文字参照は整形しない() {
+    let term = |to: &str, from: &str| (to.to_string(), vec![from.to_string()]);
+    let lint = setoka_core::LintOptions {
+        terms: [
+            term("Node.js", "Node"),
+            term("GitHub", "Hub"),
+            term("HubSpot", "Hub"),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let x = "<!-- setoka-lint-disable-next-line term-variant -->";
+    for body in [
+        format!("{x}\nNode&#46;js\n&#78;ode\n"),
+        format!("{x}\nNode&#46;js です\n\n> &#78;ode\n"),
+        "GitHub&#83;pot &#72;ubSpot\n".to_string(),
+    ] {
+        let src = format!("# 題\n\n* 項目\n\n{body}");
+        let out = format_document(&page_from(&src), &MarkdownOptions::default(), &lint).unwrap();
+        assert_eq!(out, src);
+    }
+    // 変わらなければ整形する
+    let src = format!("# 題\n\n* 項目\n\n{x}\nNode &copy;\n");
+    let out = format_document(&page_from(&src), &MarkdownOptions::default(), &lint).unwrap();
+    assert!(out.contains("- 項目"), "{out}");
+}

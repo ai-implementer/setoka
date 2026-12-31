@@ -45,6 +45,9 @@ fn lint_options() -> LintOptions {
             term("Cpp", "C++"),
             term("二", "2"),
             term("サーバ", "サーバー"),
+            term("Node.js", "Node"),
+            term("GitHub", "Hub"),
+            term("HubSpot", "Hub"),
         ]
         .into(),
         ..LintOptions::default()
@@ -69,8 +72,9 @@ fn meaning(page: &Page, opts: &MarkdownOptions) -> String {
         // 文言の中の行番号（「最初の h1 は 3 行目」）は整形で動く
         .map(|d| {
             format!(
-                "{} {}",
+                "{} {:?} {}",
                 d.rule.id,
+                d.fix,
                 d.message.replace(|c: char| c.is_ascii_digit(), "")
             )
         })
@@ -248,6 +252,10 @@ const REFERENCES: &[&str] = &[
     "&#xFF65;",
     "C&#43;&#43;",
     "サ&#12540;バー",
+    "Node&#46;js",
+    "&#78;ode",
+    "GitHub&#83;pot",
+    "&#72;ubSpot",
 ];
 
 const WORDS: &[&str] = &[
@@ -273,6 +281,8 @@ const WORDS: &[&str] = &[
     "&amp;",
     "&lt;b&gt;",
     "&copy;",
+    "Node",
+    "GitHub",
     "caf&eacute;",
     "www.example.com/ＡＢＣ",
     "&nbsp;",
@@ -361,7 +371,7 @@ fn block(r: &mut Random, depth: usize) -> String {
             _ => format!("用語\n\n{}", indent(&inner, ": ", "  ")),
         };
     }
-    match r.below(26) {
+    match r.below(27) {
         0..=3 => format!("{}\n", line(r)),
         4 => format!("{}\n{}\n", line(r), line(r)),
         5 => format!("{}  \n{}\\\n{}\n", line(r), line(r), line(r)),
@@ -444,6 +454,21 @@ fn block(r: &mut Random, depth: usize) -> String {
             line(r),
             line(r)
         ),
+        // 警告の数と表記は同じで、行や候補だけが変わる組み合わせ（語を別々に選ぶと、まず出ない）
+        25 => {
+            let pair = r.pick(&[
+                "Node&#46;js {}\n&#78;ode",
+                "&#78;ode {}\nNode&#46;js",
+                "GitHub&#83;pot {}\n&#72;ubSpot",
+                "GitHub&#83;pot {} &#72;ubSpot",
+                "&#xFF21; {}\nＡ",
+            ]);
+            format!(
+                "{}{}\n",
+                r.pick(&["", "<!-- setoka-lint-disable-next-line term-variant -->\n"]),
+                pair.replace("{}", r.pick(&["と", "`x`", "**強調**"]))
+            )
+        }
         22 => format!(
             "[^{}]:\n{}",
             r.below(3),
@@ -486,6 +511,7 @@ fn 作った原稿は整形で壊れない() {
     let count = number("FORMAT_CORPUS_COUNT", COUNT as u64) as usize;
     let default = MarkdownOptions::default;
     // 設定で切った記法は、同じ原稿でも別の構文になる
+    let mut jobs = Vec::new();
     for (opts, count) in [
         (default(), count),
         (
@@ -504,16 +530,31 @@ fn 作った原稿は整形で壊れない() {
         ),
     ] {
         let sources: Vec<String> = (0..count).map(|_| manuscript(&mut r)).collect();
-        assert_sound(&sources, &opts);
-        // 整形できない原稿は元のまま返る。そればかりになって、上の検査が空振りしていないこと
-        let pages = pages_of(&sources, &opts);
-        let same = pages
-            .iter()
-            .filter(|p| format(p, &opts) == p.source)
-            .count();
-        println!("{count} 件中 {same} 件は整形で変わらない");
-        assert!(same * 3 < count * 2, "{same} 件が整形されない");
+        jobs.extend(
+            sources
+                .chunks(count.div_ceil(4).max(1))
+                .map(|c| (opts.clone(), c.to_vec())),
+        );
     }
+    let same: usize = std::thread::scope(|scope| {
+        let check = |(opts, sources): &(MarkdownOptions, Vec<String>)| {
+            assert_sound(sources, opts);
+            let pages = pages_of(sources, opts);
+            pages.iter().filter(|p| format(p, opts) == p.source).count()
+        };
+        let running: Vec<_> = jobs
+            .iter()
+            .map(|job| scope.spawn(move || check(job)))
+            .collect();
+        running
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .sum()
+    });
+    // 整形できない原稿は元のまま返る。そればかりになって、上の検査が空振りしていないこと
+    let all: usize = jobs.iter().map(|(_, sources)| sources.len()).sum();
+    println!("{all} 件中 {same} 件は整形で変わらない");
+    assert!(same * 3 < all * 2, "{same} 件が整形されない");
 }
 
 /// docs サイトと雛形の原稿

@@ -1007,10 +1007,16 @@ pub(crate) fn extract_suppress_comments(
     source: &str,
     opts: &MarkdownOptions,
 ) -> Vec<SuppressComment> {
+    let arena = Arena::new();
+    suppress_comments(
+        parse_document(&arena, source, &comrak_options(opts)),
+        source,
+    )
+}
+
+fn suppress_comments<'a>(root: &'a AstNode<'a>, source: &str) -> Vec<SuppressComment> {
     use suppress_comment::SuppressCommentKind;
 
-    let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
     let mut out = Vec::new();
     // 対象にしない行
     let mut skipped = BTreeSet::new();
@@ -1195,12 +1201,16 @@ fn first_loss(
     if !before.contains("setoka-lint-") {
         return Ok(None);
     }
-    let after = suppressed_texts(after, opts);
-    Ok(suppressed_texts(before, opts)
-        .into_iter()
-        .enumerate()
-        .find(|(i, (_, text))| after.get(*i).map(|(_, t)| t) != Some(text))
-        .map(|(_, (line, _))| line))
+    // 参照されていない脚注の中のコメントも見る（今は使われないが、参照を足せば使われる）
+    let options = [comrak_options(opts), comrak_options_keep_footnotes(opts)];
+    Ok(options.iter().find_map(|options| {
+        let after = suppressed(after, options, terms);
+        suppressed(before, options, terms)
+            .into_iter()
+            .enumerate()
+            .find(|(i, (_, target))| after.get(*i).map(|(_, t)| t) != Some(target))
+            .map(|(_, (line, _))| line)
+    }))
 }
 
 /// ブロックの中の、表記ゆれの検査の結果。整形は文字参照を文字に戻すので、検査しなかった `&#xFF21;` が `Ａ` になり、
@@ -1208,23 +1218,24 @@ fn first_loss(
 /// （PR #163 のレビュー指摘）。
 ///
 /// 長音符のゆれ（`katakana-choon`）は全ページで数えないと決まらないので、カタカナを含む日本語の文字の並びで比べる
-fn wording(segments: &[TextSegment], terms: &BTreeMap<String, Vec<String>>) -> String {
-    let mut out = String::new();
-    for s in segments {
-        let found = hebesu::fullwidth_alphanumeric(&s.text)
+#[derive(Debug, Default, PartialEq)]
+struct Wording {
+    /// ルール・見つけた表記・置き換えの候補
+    found: Vec<(hebesu::Rule, String, Option<String>)>,
+    letters: String,
+}
+
+impl Wording {
+    fn add(&mut self, text: &str, terms: &BTreeMap<String, Vec<String>>) {
+        let found = hebesu::fullwidth_alphanumeric(text)
             .into_iter()
-            .chain(hebesu::halfwidth_kana(&s.text))
-            .chain(hebesu::term_variants(&s.text, terms));
-        for f in found {
-            out.push_str(&format!("{} {}\n", f.rule.name(), f.found));
-        }
-        out.extend(
-            s.text
-                .chars()
-                .filter(|&c| c > '\u{3000}' && c.is_alphabetic()),
-        );
+            .chain(hebesu::halfwidth_kana(text))
+            .chain(hebesu::term_variants(text, terms));
+        self.found
+            .extend(found.map(|f| (f.rule, f.found, f.suggestion)));
+        let is_japanese = |c: &char| *c > '\u{3000}' && c.is_alphabetic();
+        self.letters.extend(text.chars().filter(is_japanese));
     }
-    out
 }
 
 /// 列の数を超えたセルのある、最初の表の行。表示されないので HTML では分からないが、整形すると原稿から消える
@@ -1243,12 +1254,27 @@ fn first_extra_cell(source: &str, opts: &MarkdownOptions) -> Option<usize> {
         })
 }
 
-/// 抑制コメントごとの、コメントの行と、対象の行の文章
-fn suppressed_texts(source: &str, opts: &MarkdownOptions) -> Vec<(usize, String)> {
-    let comments = extract_suppress_comments(source, opts);
+/// 抑制コメントの対象の行。整形の前後で同じなら、同じ所の同じ警告を抑制している
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Target {
+    /// 行の先頭までの文章の長さ（同じ文の別の行と区別する。行番号は整形で動く）
+    offset: usize,
+    text: String,
+}
+
+/// 抑制コメントごとの、コメントの行と、対象の行・その行の表記ゆれの検査の結果。
+///
+/// 検査の結果をブロックで比べるだけでは、同じ警告が抑制した行から別の行へ移るのを見逃す
+/// （`Node&#46;js` の次の行に `&#78;ode`。PR #163 のレビュー指摘）
+fn suppressed(
+    source: &str,
+    options: &Options,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Vec<(usize, (Option<Target>, Wording))> {
     let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
-    let mut texts: BTreeMap<usize, String> = BTreeMap::new();
+    let root = parse_document(&arena, source, options);
+    let mut targets: BTreeMap<usize, Target> = BTreeMap::new();
+    let mut offset = 0;
     for node in root.descendants() {
         let data = node.data.borrow();
         let text = match &data.value {
@@ -1258,16 +1284,29 @@ fn suppressed_texts(source: &str, opts: &MarkdownOptions) -> Vec<(usize, String)
             NodeValue::CodeBlock(code) => &code.info,
             _ => continue,
         };
-        texts
+        let target = targets
             .entry(data.sourcepos.start.line)
-            .or_default()
-            .push_str(text);
+            .or_insert_with(|| Target {
+                offset,
+                text: String::new(),
+            });
+        target.text.push_str(text);
+        offset += text.len();
     }
-    comments
+    let lines = line_starts(source);
+    let urls = url_ranges(source, &decorated(root, source, &lines));
+    let segments = text_spans(root, source, &lines, &urls);
+    suppress_comments(root, source)
         .iter()
         .map(|c| {
-            let text = c.target_line.and_then(|n| texts.get(&n).cloned());
-            (c.span.start_line, text.unwrap_or_default())
+            let mut wording = Wording::default();
+            for s in &segments {
+                if Some(s.span.start_line) == c.target_line {
+                    wording.add(&s.text, terms);
+                }
+            }
+            let target = c.target_line.and_then(|n| targets.get(&n).cloned());
+            (c.span.start_line, (target, wording))
         })
         .collect()
 }
@@ -1308,13 +1347,16 @@ fn first_difference(
     }
 }
 
+/// ブロックの HTML と、表記ゆれの検査の結果
+type Shown = (String, Wording);
+
 /// いちばん外側のブロックごとの、原稿での行と、HTML と表記ゆれの検査の結果。情報文字列（`title=` など）も
 /// HTML に含める
 fn blocks(
     source: &str,
     options: &Options,
     terms: &BTreeMap<String, Vec<String>>,
-) -> Result<Vec<(usize, String)>, CoreError> {
+) -> Result<Vec<(usize, Shown)>, CoreError> {
     // 記号の違う箇条書きが続くとき、整形が間に入れて分けるコメント。表示されない
     const END_LIST: &str = "<!-- end list -->\n";
     let arena = Arena::new();
@@ -1345,9 +1387,12 @@ fn blocks(
                 }
             }
         }
-        html.push_str(&wording(&text_spans(node, source, &lines, &urls), terms));
+        let mut wording = Wording::default();
+        for s in text_spans(node, source, &lines, &urls) {
+            wording.add(&s.text, terms);
+        }
         if !html.is_empty() {
-            out.push((node.data.borrow().sourcepos.start.line, html));
+            out.push((node.data.borrow().sourcepos.start.line, (html, wording)));
         }
     }
     Ok(out)
