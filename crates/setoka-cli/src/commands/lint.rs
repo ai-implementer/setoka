@@ -38,6 +38,7 @@ struct FixOutcome {
 /// 書かない（mtime を汚さない）。読み込み・診断・書き込みはテストで差し替える
 fn fix_until_stable(
     max_rounds: usize,
+    opts: &setoka_core::MarkdownOptions,
     mut load: impl FnMut() -> anyhow::Result<Vec<Page>>,
     mut fixable: impl FnMut(&[Page]) -> anyhow::Result<Vec<Diagnostic>>,
     mut write: impl FnMut(&Page, &Path, &str) -> anyhow::Result<()>,
@@ -56,7 +57,7 @@ fn fix_until_stable(
             if page_diags.is_empty() {
                 continue;
             }
-            let (fixed, applied) = setoka_core::apply_fixes(&page.source, &page_diags);
+            let (fixed, applied) = setoka_core::apply_fixes(&page.source, &page_diags, opts);
             // 適用 0 件（範囲交差で全スキップ等）なら書き込まない（mtime 温存）
             if applied == 0 || fixed == page.source {
                 continue;
@@ -93,6 +94,7 @@ pub fn run(cx: &crate::cx::Cx, fix: bool, format: diag::Format) -> anyhow::Resul
     let fixed = if fix {
         fix_until_stable(
             MAX_FIX_ROUNDS,
+            &opts,
             || {
                 Ok(setoka_core::build_source_pages(
                     &rc.content_dir,
@@ -241,6 +243,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             MAX_FIX_ROUNDS,
+            &setoka_core::MarkdownOptions::default(),
             || load(dir.path()),
             |pages| {
                 Ok(pages
@@ -268,6 +271,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             MAX_FIX_ROUNDS,
+            &setoka_core::MarkdownOptions::default(),
             || load(dir.path()),
             |pages| {
                 Ok(pages
@@ -291,6 +295,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             3,
+            &setoka_core::MarkdownOptions::default(),
             || load(dir.path()),
             |pages| {
                 Ok(pages
@@ -313,6 +318,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             MAX_FIX_ROUNDS,
+            &setoka_core::MarkdownOptions::default(),
             || load(dir.path()),
             |pages| {
                 let mut diags = Vec::new();
@@ -360,6 +366,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             MAX_FIX_ROUNDS,
+            &setoka_core::MarkdownOptions::default(),
             || {
                 Ok(setoka_core::build_source_pages(
                     &dir.path().join("content"),
@@ -392,6 +399,7 @@ mod tests {
         let writes = Cell::new(0);
         let outcome = fix_until_stable(
             MAX_FIX_ROUNDS,
+            &setoka_core::MarkdownOptions::default(),
             || load(dir.path()),
             |pages| {
                 Ok(pages

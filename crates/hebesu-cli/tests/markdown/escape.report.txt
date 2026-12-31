@@ -1,0 +1,8 @@
+3 fullwidth-alphanumeric ABC
+3 fullwidth-alphanumeric ABC
+3 halfwidth-kana サーバ
+5 fullwidth-alphanumeric ABC
+6 fullwidth-alphanumeric ABC
+8 fullwidth-alphanumeric ABC
+10 fullwidth-alphanumeric ABC
+10 fullwidth-alphanumeric ABC

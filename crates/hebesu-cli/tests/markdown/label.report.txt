@@ -1,0 +1,3 @@
+3 fullwidth-alphanumeric ABC
+5 term-variant 図
+5 fullwidth-alphanumeric ABC

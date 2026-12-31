@@ -523,63 +523,204 @@ pub(crate) fn extract_link_refs(source: &str, opts: &MarkdownOptions) -> Vec<Lin
 /// 本文のテキストノードを span 付きで列挙する（用語 lint 用）。
 /// コードブロック・インラインコード・HTML・数式・リンク URL は Text ノードに
 /// ならないため対象外になる（見出し・リンクラベル・強調中のテキストは含む）。URL をそのまま文言にした
-/// リンク（`<https://…>` と裸の URL）も除く。
+/// リンク（`<https://…>`・`<tel:…>` と裸の URL）も除く。
 ///
 /// 返す文字列は**原文のまま**（エスケープや文字参照を戻さない）。戻した文字列で検査すると、その後ろの位置が
 /// 原文とずれ、`lint --fix` が別の文字を書き換える（`&lt; 重要なＡＢＣ` が `&lt; 重要CＣ` になっていた。
-/// v0.24 Phase 119）。hebesu-cli の `text.rs` と同じ規則にする
-pub(crate) fn extract_text_spans(
-    source: &str,
-    opts: &MarkdownOptions,
-) -> Vec<(String, SourceSpan)> {
+/// v0.24 Phase 119）。文字参照そのもの・ラベル（`{#fig:x}`）・`file:///…` などの URL は除く。
+///
+/// hebesu-cli の `text.rs` と同じ規則にする（`crates/hebesu-cli/tests/markdown/` の例を両方のテストが読む）
+pub(crate) fn extract_text_spans(source: &str, opts: &MarkdownOptions) -> Vec<TextSegment> {
     let arena = Arena::new();
     let root = parse_document(&arena, source, &comrak_options(opts));
-    // 行の先頭のバイト位置（comrak と同じく LF・CRLF・CR を行の終わりとする）
-    let bytes = source.as_bytes();
-    let mut lines = vec![0usize];
-    lines.extend((0..bytes.len()).filter_map(|i| {
-        let ends = bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
-        ends.then_some(i + 1)
-    }));
-    root.descendants()
-        .filter_map(|node| raw_text(node, source, &lines))
-        .collect()
+    let lines = line_starts(source);
+    let mut out = Vec::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if let NodeValue::Text(text) = &data.value
+            && let Some(range) = text_range(text, &data.sourcepos, source, &lines)
+            && !in_autolink(node, source, &lines)
+        {
+            let line = data.sourcepos.start.line;
+            let base = range.start - lines[line - 1];
+            let raw = &source[range];
+            out.extend(prose_ranges(raw).map(|r| TextSegment {
+                span: SourceSpan {
+                    start_line: line,
+                    start_col: base + r.start + 1,
+                    end_line: line,
+                    end_col: base + r.end,
+                },
+                text: raw[r].to_string(),
+            }));
+        }
+    }
+    out
 }
 
-/// テキストノードの原文と位置（[`extract_text_spans`]）
-fn raw_text<'a>(
-    node: &'a AstNode<'a>,
+/// 検査する文章 1 つ（[`extract_text_spans`]）
+pub(crate) struct TextSegment {
+    pub text: String,
+    pub span: SourceSpan,
+}
+
+/// 原稿の構造（文章の中身を除いたもの）。自動修正の前後で比べ、違えばその修正を当てない。
+///
+/// 全角を半角にすると、強調が消える（`**100%**ＡＢＣ`）・リストやリンクや HTML のタグになる（`１. 概要`・`[Ａ]`・
+/// `<Ｔ>`）・リンクの定義との対応が切れる（`[ＡＢＣ]`）など、書き方ごとに違う壊れ方をする。書き方を 1 つずつ
+/// 除くと漏れるので、直した結果を解析して確かめる（PR #161 のレビュー指摘）
+///
+/// hebesu-cli の `text.rs` と同じ規則にする
+pub(crate) fn structure(source: &str, opts: &MarkdownOptions) -> String {
+    let arena = Arena::new();
+    let root = parse_document(&arena, source, &comrak_options(opts));
+    let lines = line_starts(source);
+    let mut out = String::new();
+    let mut in_text = false;
+    // 文字参照とエスケープの数。`&ａｍｐ;` が文字参照になる・`\(` の `(` だけが置き換わる、を見つける
+    let (mut references, mut escapes) = (0, 0);
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let NodeValue::Text(text) = &data.value else {
+            // Debug の文字列は、リンク先・コード・HTML・数式・リストの番号などの中身を含む
+            out.push_str(&format!("{}{:?}\n", node.ancestors().count(), data.value));
+            in_text = false;
+            continue;
+        };
+        // 隣り合うテキストの分かれ方は見ない
+        if !in_text {
+            out.push_str("text\n");
+            in_text = true;
+        }
+        if let Some(range) = text_range(text, &data.sourcepos, source, &lines) {
+            let raw = &source[range];
+            references += raw
+                .match_indices('&')
+                .filter(|&(i, _)| markup_len(&raw[i..]).is_some())
+                .count();
+            let mut chars = raw.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\\' && chars.next_if(char::is_ascii_punctuation).is_some() {
+                    escapes += 1;
+                }
+            }
+        }
+    }
+    out + &format!("{references} {escapes}")
+}
+
+/// テキストノードの、原文での範囲。
+///
+/// ノードの文字列は、エスケープ（`\*`）や文字参照（`&amp;`）を戻した後のもので、原文と長さが違うことがある。
+/// 位置と自動修正が狂わないよう、検査には原文の範囲をそのまま使う
+fn text_range(
+    text: &str,
+    pos: &comrak::nodes::Sourcepos,
     source: &str,
     lines: &[usize],
-) -> Option<(String, SourceSpan)> {
-    let data = node.data.borrow();
-    let NodeValue::Text(text) = &data.value else {
-        return None;
-    };
-    if let Some(parent) = node.parent()
-        && let NodeValue::Link(link) = &parent.data.borrow().value
-        && link.url.ends_with(text.as_ref())
-        && (text.contains("://") || text.starts_with("www.") || text.contains('@'))
-    {
-        return None;
-    }
-    let mut span = span_of(&data.sourcepos);
-    let line = *lines.get(span.start_line.checked_sub(1)?)?;
-    let start = line + span.start_col.checked_sub(1)?;
-    let end = lines.get(span.end_line.checked_sub(1)?)? + span.end_col;
-    match source.get(start..end) {
-        Some(raw) if raw == text.as_ref() || raw.contains(['\\', '&']) => {
-            Some((raw.to_string(), span))
-        }
+) -> Option<std::ops::Range<usize>> {
+    let range = byte_range(pos, lines)?;
+    match source.get(range.clone()) {
+        Some(raw) if raw == text || raw.contains(['\\', '&']) => Some(range),
         // comrak の位置が原文とずれている。その行の中で探し、見つからなければ検査しない
         // （違う場所を報告・修正するより、見逃すほうがよい）
         _ => {
-            let at = source[line..].split('\n').next()?.find(text.as_ref())?;
-            span.start_col = at + 1;
-            span.end_col = at + text.len();
-            Some((text.to_string(), span))
+            let line = lines[pos.start.line - 1];
+            let end = lines.get(pos.start.line).copied().unwrap_or(source.len());
+            let at = line + source[line..end].find(text)?;
+            Some(at..at + text.len())
         }
     }
+}
+
+/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）の文言か。文言が URL そのものなので検査しない
+fn in_autolink<'a>(node: &'a AstNode<'a>, source: &str, lines: &[usize]) -> bool {
+    node.ancestors().skip(1).any(|link| {
+        let data = link.data.borrow();
+        matches!(data.value, NodeValue::Link(_))
+            && byte_range(&data.sourcepos, lines)
+                .and_then(|r| source.get(r))
+                .is_none_or(|raw| !raw.starts_with('['))
+    })
+}
+
+fn byte_range(pos: &comrak::nodes::Sourcepos, lines: &[usize]) -> Option<std::ops::Range<usize>> {
+    let start = lines.get(pos.start.line.checked_sub(1)?)? + pos.start.column.checked_sub(1)?;
+    let end = lines.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
+    (start <= end).then_some(start..end)
+}
+
+/// 原文から、文字参照（`&amp;`・`&#12469;`）・ラベル（`{#fig:x}`）・URL（`file:///…` など）を除いた範囲
+fn prose_ranges(raw: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while let Some(at) = raw[i..].find(['&', '{', ':']) {
+        let at = i + at;
+        let skip = match raw[at..].starts_with(':') {
+            true => url_range(raw, start, at),
+            false => markup_len(&raw[at..]).map(|len| at..at + len),
+        };
+        if let Some(skip) = skip {
+            out.push(start..skip.start);
+            start = skip.end;
+            i = start;
+        } else {
+            i = at + 1;
+        }
+    }
+    out.push(start..raw.len());
+    out.into_iter().filter(|r| !r.is_empty())
+}
+
+/// `raw` の `colon` の位置が `scheme://…` の `:` なら、URL の範囲（`from` より前は見ない）。
+/// 空白・括弧・句読点で終わりとみなす
+fn url_range(raw: &str, from: usize, colon: usize) -> Option<std::ops::Range<usize>> {
+    let rest = raw[colon..].strip_prefix("://")?;
+    let scheme = raw[from..colon]
+        .bytes()
+        .rev()
+        .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
+        .count();
+    let end = rest
+        .find(|c: char| c.is_whitespace() || "<>\"「」『』（）、。".contains(c))
+        .unwrap_or(rest.len());
+    (scheme > 0 && end > 0).then_some(colon - scheme..raw.len() - rest.len() + end)
+}
+
+/// `text` の先頭が文字参照かラベルなら、その長さ
+fn markup_len(text: &str) -> Option<usize> {
+    if let Some(rest) = text.strip_prefix('&') {
+        let name = &rest[..rest.find(';')?];
+        let digits = |s: &str, max: usize, radix: u32| {
+            (1..=max).contains(&s.len()) && s.chars().all(|c| c.is_digit(radix))
+        };
+        let valid = match name.strip_prefix('#') {
+            Some(n) => match n.strip_prefix(['x', 'X']) {
+                Some(hex) => digits(hex, 6, 16),
+                None => digits(n, 7, 10),
+            },
+            None => !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric()),
+        };
+        return valid.then_some(name.len() + 2);
+    }
+    // `setoka fmt` などが `{\#fig:x}` と書くことがある
+    let rest = text
+        .strip_prefix("{#")
+        .or_else(|| text.strip_prefix("{\\#"))?;
+    let label = &rest[..rest.find('}')?];
+    (!label.is_empty() && !label.contains(char::is_whitespace))
+        .then_some(text.len() - rest.len() + label.len() + 1)
+}
+
+/// 各行の先頭のバイト位置（comrak と同じく LF・CRLF・CR を行の終わりとする）
+pub(crate) fn line_starts(source: &str) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let ends = bytes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &b)| b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')));
+    std::iter::once(0).chain(ends.map(|(i, _)| i + 1)).collect()
 }
 
 /// 抑制コメント 1 件（分類とソース上の位置）

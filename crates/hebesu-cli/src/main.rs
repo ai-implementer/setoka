@@ -44,19 +44,24 @@ fn main() -> ExitCode {
     match run(&cli) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("エラー: {e:#}");
+            note(format!("エラー: {e:#}"));
             ExitCode::from(2)
         }
     }
 }
 
+/// 標準エラー出力に 1 行出す。読み手が先に閉じていても止まらない（`eprintln!` は panic する）
+fn note(line: impl std::fmt::Display) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
     let config = config::load(cli.config.as_deref())?;
-    let paths = files::collect(&cli.paths)?;
-    let mut documents = check::read(&paths)?;
+    let targets = files::collect(&cli.paths)?;
+    let mut documents = check::read(targets)?;
     if cli.fix {
         let (fixed, files) = check::fix(&mut documents, &config)?;
-        eprintln!("{fixed} 件を直しました（{files} ファイル）");
+        note(format!("{fixed} 件を直しました（{files} ファイル）"));
     }
     let reports = check::check(&documents, &config);
     let mut out = std::io::stdout().lock();
@@ -76,13 +81,22 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         }
     }
     if reports.is_empty() {
-        eprintln!("問題ありません（{} ファイル）", documents.len());
+        note(format!("問題ありません（{} ファイル）", documents.len()));
         return Ok(ExitCode::SUCCESS);
     }
-    eprintln!(
+    note(format!(
         "表記ゆれ {} 件（{} ファイルを検査）",
         reports.len(),
         documents.len()
-    );
+    ));
+    let kept = reports
+        .iter()
+        .filter(|r| r.finding.suggestion.is_some())
+        .count();
+    if cli.fix && kept > 0 {
+        note(format!(
+            "うち {kept} 件は、直すと Markdown の構造（強調・リンク・リストなど）が変わるので残しました。手で直してください"
+        ));
+    }
     Ok(ExitCode::from(1))
 }

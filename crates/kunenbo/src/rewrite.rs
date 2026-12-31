@@ -17,6 +17,7 @@ pub enum RewriteOutcome {
 /// - 書く直前に、ディスクの中身が `expected`（読み込んだときの中身）のままかを照合する。変わっていたら書かずに
 ///   [`RewriteOutcome::Changed`] を返す（エディタの保存と重なったときに、古い中身から作った結果で上書きしない）
 /// - 同じディレクトリの一時ファイルへ書いてから rename する。途中で止まっても、半端な中身で残らない
+/// - 読み取り専用のファイルは書き換えずにエラーにする
 /// - パーミッションは元のファイルから引き継ぐ。一時ファイルは、Unix では作った時点から本人だけが読み書きできる
 ///
 /// `path` がシンボリックリンクなら、リンクが実ファイルに置き換わる。リンクを残すなら `canonicalize` したパスを渡す。
@@ -26,6 +27,13 @@ pub fn rewrite_file(path: &Path, expected: &str, new: &str) -> std::io::Result<R
         return Ok(RewriteOutcome::Changed);
     }
     let permissions = fs::metadata(path)?.permissions();
+    // rename での置き換えは、ディレクトリに書ければ読み取り専用のファイルでも通ってしまう
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "読み取り専用のファイルです",
+        ));
+    }
     let (tmp, mut file) = create_temp_beside(path)?;
     // 書き込みも権限の設定も、作ったファイルのハンドルに対して行う（パスを開き直さない）
     let written = (|| {
@@ -165,5 +173,22 @@ mod tests {
             RewriteOutcome::Changed
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited\n");
+    }
+
+    #[test]
+    fn 読み取り専用のファイルは書き換えない() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        std::fs::write(&path, "old\n").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+        let e = rewrite_file(&path, "old\n", "new\n").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\n");
+        // Windows は、読み取り専用のままだと一時ディレクトリを消せない
+        #[expect(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
     }
 }

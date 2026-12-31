@@ -1,0 +1,6 @@
+3 fullwidth-alphanumeric ABC
+3 halfwidth-kana サーバ
+5 term-variant Copyright
+5 term-variant アンプ
+5 term-variant Copyright
+5 term-variant アンプ

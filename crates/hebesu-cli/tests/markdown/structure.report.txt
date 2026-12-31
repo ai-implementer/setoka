@@ -1,0 +1,14 @@
+3 fullwidth-alphanumeric ABC
+3 fullwidth-alphanumeric ABC
+3 fullwidth-alphanumeric ABC
+5 fullwidth-alphanumeric 1
+7 fullwidth-alphanumeric A
+7 fullwidth-alphanumeric T
+7 fullwidth-alphanumeric amp
+7 fullwidth-alphanumeric ABC
+9 fullwidth-alphanumeric x
+11 fullwidth-alphanumeric 1
+13 fullwidth-alphanumeric ABC
+13 fullwidth-alphanumeric A
+15 term-variant サーバー
+15 halfwidth-kana ー

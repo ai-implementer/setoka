@@ -148,3 +148,86 @@ fn fix_はリンクを残して指す先を書き換える() {
     assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     assert_eq!(std::fs::read_to_string(&link).unwrap(), "ABC\n");
 }
+
+/// 同じファイルを別の書き方で 2 回指しても、1 回だけ検査・修正する（PR #161 のレビュー指摘）
+#[test]
+fn 同じファイルを相対パスと絶対パスで指しても_1_回だけ数える() {
+    let dir = project(&[
+        ("pair/a.md", "サーバ\n"),
+        ("pair/b.md", "サーバー\n"),
+        ("c.md", "ＡＢＣ\n"),
+    ]);
+    let absolute = dir.path().join("pair/a.md");
+    let run = hebesu(dir.path(), &["--fix", "pair", absolute.to_str().unwrap()]);
+    assert_eq!(run.code, Some(1), "1 対 1 なので決められない: {}", run.err);
+    assert_eq!(run.out.lines().count(), 2, "{}", run.out);
+    let read = |rel: &str| std::fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert_eq!(
+        (read("pair/a.md"), read("pair/b.md")),
+        ("サーバ\n".into(), "サーバー\n".into())
+    );
+
+    let absolute = dir.path().join("c.md");
+    let run = hebesu(dir.path(), &["--fix", "c.md", absolute.to_str().unwrap()]);
+    assert_eq!(
+        (run.code, read("c.md")),
+        (Some(0), "ABC\n".into()),
+        "{}",
+        run.err
+    );
+}
+
+/// 直すと Markdown の構造が変わるものは残して知らせる（PR #161 のレビュー指摘）
+#[test]
+fn fix_で構造が変わるものは残して_1() {
+    let source = "**100%**ＡＢＣ\n\n１. 概要\n";
+    let dir = project(&[("a.md", source)]);
+    let run = hebesu(dir.path(), &["--fix"]);
+    assert_eq!(run.code, Some(1), "{}", run.err);
+    assert!(run.err.contains("うち 2 件は、直すと"), "{}", run.err);
+    let read = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert_eq!(read, source);
+}
+
+/// 辞書が互いを指していると直し終わらない。書かずに止める
+#[test]
+fn 循環する辞書はファイルを変えずに_2() {
+    let dir = project(&[
+        (
+            "hebesu.toml",
+            "[terms]\n\"いぬ\" = [\"ねこ\"]\n\"ねこ\" = [\"いぬ\"]\n",
+        ),
+        ("a.md", "いぬ\n"),
+    ]);
+    let run = hebesu(dir.path(), &["--fix"]);
+    assert_eq!(run.code, Some(2), "{}", run.err);
+    let read = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert_eq!(read, "いぬ\n");
+}
+
+/// リンクの名前に拡張子が無くても、指す先が Markdown なら Markdown として読む（PR #161 のレビュー指摘）
+#[cfg(unix)]
+#[test]
+fn 拡張子の無いリンクから指しても_markdown_として読む() {
+    let dir = project(&[("README.md", "---\ntitle: ＡＢＣ\n---\n\n`ＡＢＣ` ＡＢＣ\n")]);
+    std::os::unix::fs::symlink("README.md", dir.path().join("README")).unwrap();
+    assert_eq!(hebesu(dir.path(), &["--fix", "README"]).code, Some(0));
+    let read = std::fs::read_to_string(dir.path().join("README.md")).unwrap();
+    assert_eq!(read, "---\ntitle: ＡＢＣ\n---\n\n`ＡＢＣ` ABC\n");
+}
+
+/// 標準エラー出力の読み手が先に閉じても、終了コードは検査の結果のまま
+#[cfg(unix)]
+#[test]
+fn 標準エラー出力が閉じていても止まらない() {
+    let dir = project(&[("a.md", "ＡＢＣ\n")]);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_hebesu"))
+        .current_dir(dir.path())
+        .stdout(Stdio::null())
+        .stderr(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}

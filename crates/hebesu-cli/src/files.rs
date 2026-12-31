@@ -1,6 +1,6 @@
 //! 検査するファイルを集める
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -19,18 +19,38 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// 引数のパスからファイルを集める（パスの順・重複なし）。
+/// 検査するファイル
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    /// 指定された書き方のパス（報告に使う）
+    pub shown: PathBuf,
+    /// 実体のパス（読み書きに使う。リンクを指定されたら、リンクを残して指す先を書き換える）
+    pub real: PathBuf,
+}
+
+/// 引数のパスからファイルを集める（報告に使うパスの順）。同じファイルを、相対パスと絶対パス・リンクなど
+/// 別の書き方で 2 回指しても 1 回だけ検査する（長音符のゆれの多数派を数え間違えない。PR #161 のレビュー指摘）。
 ///
 /// - ファイルは、拡張子に依らず読む
 /// - ディレクトリは中をたどり、`.md`・`.markdown`・`.txt` を読む。`.` で始まるもの・`node_modules`・`target`・
 ///   シンボリックリンクは飛ばす
-pub fn collect(paths: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
-    let mut found = BTreeSet::new();
+pub fn collect(paths: &[PathBuf]) -> anyhow::Result<Vec<Target>> {
+    let mut found: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+    let mut add = |path: &Path| -> anyhow::Result<()> {
+        let real = path
+            .canonicalize()
+            .with_context(|| format!("{} を読み込めません", path.display()))?;
+        // 先に見つけた書き方を残す
+        if let Entry::Vacant(e) = found.entry(real) {
+            e.insert(tidy(path));
+        }
+        Ok(())
+    };
     for path in paths {
         let meta = std::fs::metadata(path)
             .with_context(|| format!("{} を読み込めません", path.display()))?;
         if !meta.is_dir() {
-            found.insert(tidy(path));
+            add(path)?;
             continue;
         }
         let walk = walkdir::WalkDir::new(path)
@@ -39,11 +59,16 @@ pub fn collect(paths: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
         for entry in walk {
             let entry = entry.with_context(|| format!("{} をたどれません", path.display()))?;
             if entry.file_type().is_file() && has_extension(entry.path(), &EXTENSIONS) {
-                found.insert(tidy(entry.path()));
+                add(entry.path())?;
             }
         }
     }
-    Ok(found.into_iter().collect())
+    let mut targets: Vec<Target> = found
+        .into_iter()
+        .map(|(real, shown)| Target { shown, real })
+        .collect();
+    targets.sort_by(|a, b| a.shown.cmp(&b.shown));
+    Ok(targets)
 }
 
 fn is_skipped(entry: &walkdir::DirEntry) -> bool {
@@ -52,7 +77,7 @@ fn is_skipped(entry: &walkdir::DirEntry) -> bool {
         || (entry.file_type().is_dir() && matches!(&*name, "node_modules" | "target"))
 }
 
-/// `./a.md` を `a.md` にする（報告の表示と、`a.md ./a.md` の重複のため）
+/// `./a.md` を `a.md` にする（報告の表示のため）
 fn tidy(path: &Path) -> PathBuf {
     path.components()
         .filter(|c| !matches!(c, std::path::Component::CurDir))
@@ -83,8 +108,8 @@ mod tests {
             collect(paths)
                 .unwrap()
                 .iter()
-                .map(|p| {
-                    let rel = p.strip_prefix(dir.path()).unwrap();
+                .map(|t| {
+                    let rel = t.shown.strip_prefix(dir.path()).unwrap();
                     rel.to_string_lossy().replace('\\', "/")
                 })
                 .collect()

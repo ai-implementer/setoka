@@ -1,0 +1,6 @@
+3 fullwidth-alphanumeric ABC
+3 fullwidth-alphanumeric DEF
+3 fullwidth-alphanumeric ABC
+5 fullwidth-alphanumeric ABC
+5 fullwidth-alphanumeric ABC
+7 fullwidth-alphanumeric ABC

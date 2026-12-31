@@ -604,7 +604,10 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   ルールの名前は hebesu の `Rule::name` と同じ（lint.rs のテストが縛る）。長音符のゆれは `ChoonTally` に全ページの
   テキストを足して集計する
   - **hebesu-cli（bin: hebesu）は `setoka lint` と同じ結果にする**（v0.24 Phase 119）。comrak の拡張は setoka-core の
-    `comrak_options` とそろえる（`crates/hebesu-cli/src/text.rs`）。片方の拡張を変えたら、もう片方も直す
+    `comrak_options` とそろえる（`crates/hebesu-cli/src/text.rs`）。片方の拡張を変えたら、もう片方も直す。
+    `crates/hebesu-cli/tests/markdown/` の例を両方のテストが読む
+  - **自動修正は、直した原稿を解析し直して構造が同じときだけ当てる**（`structure` と `apply_edits`。PR #161 のレビュー指摘）。
+    壊れる書き方を 1 つずつ除く方法に戻さない（除外は漏れる）
 
 ### docs サイトと CI
 
