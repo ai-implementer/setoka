@@ -104,6 +104,9 @@ file: specs/sample-api.yaml
   仕様ファイル内はファイル相対・インラインブロック内はルート相対）を
   解決します。HTTP 参照とプロジェクトルート外は拒否し、循環参照は
   参照名の表示に縮退します
+- **参照の検査**: 指す先の無い `$ref` は、ページでは小さな注記になるだけですが、
+  `setoka check` が `spec-error` で場所を添えて報告します
+  （[診断ルール](../reference/rules.md#setoka-check-が追加するルール)）
 - **Swagger 2.0**: `definitions` / `in: body` のリクエストボディ /
   `produces`・`consumes` のメディアタイプ表示に対応しています
 - **スキーマ一覧**: 文書末尾の「スキーマ」に `components/schemas`

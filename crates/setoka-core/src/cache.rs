@@ -103,7 +103,9 @@ use crate::urlpath::rel_to_slash;
 ///   regex-syntax 0.8.12（ハイライト）も上がった。試験用のプロジェクトに U+1B123 の見出しを足した（PR #148 のレビュー指摘）
 /// - v38: 外部ファイルを読むページ（コード引用・Markdown 断片・仕様ファイル）の本文 HTML もキャッシュし、読んだ
 ///   ファイルの SHA-256 を `bodyDeps` に持つ（v0.24 Phase 116）。本文の生成の規則は変わらない
-pub const CACHE_FORMAT_VERSION: u32 = 38;
+/// - v39: API 仕様の `$ref` のポインタがパーセントエンコードしてあっても解決する（`#/…/%E4%BD%8F%E6%89%80` など。v0.24
+///   Phase 118）。今まで「未解決の参照」の注記だったブロックの本文 HTML が変わる
+pub const CACHE_FORMAT_VERSION: u32 = 39;
 
 /// キャッシュする派生物の指紋（`CACHE_FORMAT_VERSION` を最後に上げたときの値。10-12 レビューの R9）。
 ///
@@ -116,7 +118,7 @@ pub const CACHE_FORMAT_VERSION: u32 = 38;
 /// フルビルドが 1 回走るだけ
 #[doc(hidden)]
 pub const CACHE_FINGERPRINT: (u32, &str) = (
-    38,
+    39,
     "1efe94c97747633a11ddc1cdcfc5fc8b11ef68c56f3333112d89491205d92f59",
 );
 

@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use setoka_core::{Diagnostic, MarkdownOptions, Page};
+use setoka_core::{Diagnostic, MarkdownOptions, Page, RenderedFence};
 
 use crate::apispec::{self, SpecFiles};
 
@@ -36,17 +36,20 @@ impl SpecFiles for CheckSpecFiles<'_> {
 /// ` ```openapi ` / ` ```jsonschema ` ブロックを検証する（`setoka check` 用）。
 ///
 /// - `spec-error`（Error）: 仕様のパース失敗、未対応バージョン、
-///   `$ref` 先ファイルの読み込み・パース失敗
+///   `$ref` 先ファイルの読み込み・パース失敗、`$ref` の指す先が無い・定義に行き着かない循環
 /// - `spec-warning`（Warning）: 参照ファイル数の上限超過など、描画が注記へ
 ///   縮退するだけで意味は通るもの
 ///
 /// `file:` 参照そのものの失敗は [`setoka_core::validate_spec_refs`] の担当。
+/// 取り込んだ Markdown 断片の中の仕様も見る（位置は取り込んだフェンス）。
 /// 引数の並びは [`setoka_core::validate_includes`] と揃えてある
 pub fn validate_api_specs(pages: &[Page], root: &Path, opts: &MarkdownOptions) -> Vec<Diagnostic> {
     let files = CheckSpecFiles { root };
     let mut diags = Vec::new();
     for (page, _) in setoka_core::source_pages(pages) {
-        for fence in setoka_core::extract_fence_blocks(&page.source, opts) {
+        for RenderedFence { fence, span, place } in
+            setoka_core::collect_rendered_fences(&page.source, root, opts)
+        {
             let Some(kind) = fence.lang.as_deref().and_then(apispec::spec_kind) else {
                 continue;
             };
@@ -67,8 +70,11 @@ pub fn validate_api_specs(pages: &[Page], root: &Path, opts: &MarkdownOptions) -
                 diags.push(Diagnostic::new(
                     rule,
                     page.rel.clone(),
-                    Some(fence.span),
-                    issue.message,
+                    Some(span),
+                    match &place {
+                        Some(place) => format!("{place} API 仕様: {}", issue.message),
+                        None => issue.message,
+                    },
                 ));
             }
         }
@@ -179,5 +185,45 @@ mod tests {
         let diags = validate_api_specs(&pages, dir.path(), &MarkdownOptions::default());
         assert_eq!(rules(&diags), vec!["spec-error"]);
         assert!(diags[0].message.contains("$ref"));
+    }
+
+    #[test]
+    fn 指す先の無い_ref_は_spec_error() {
+        let (dir, pages) = project(
+            "```openapi\nopenapi: 3.0.3\npaths: {}\ncomponents:\n  schemas:\n    A: {$ref: \"#/components/schemas/Nope\"}\n```\n",
+        );
+        let diags = validate_api_specs(&pages, dir.path(), &MarkdownOptions::default());
+        assert_eq!(rules(&diags), vec!["spec-error"]);
+        assert!(diags[0].message.contains("指す先がありません"), "{diags:?}");
+    }
+
+    /// 取り込んだ断片の中の仕様も、取り込んだ位置に報告する（v0.24 Phase 118）
+    #[test]
+    fn 断片の中の仕様も検査する() {
+        let (dir, pages) = project("```include file=\"snippets/api.md\"\n```\n");
+        std::fs::create_dir_all(dir.path().join("snippets")).expect("snippets 作成");
+        std::fs::write(
+            dir.path().join("snippets/api.md"),
+            "説明です。\n\n```openapi\nopenapi: 9.9.9\n```\n\n```openapi\nfile: specs/none.yaml\n```\n",
+        )
+        .expect("断片の書き込み");
+        let opts = MarkdownOptions::default();
+        let diags = validate_api_specs(&pages, dir.path(), &opts);
+        assert_eq!(rules(&diags), vec!["spec-error"]);
+        assert!(
+            diags[0]
+                .message
+                .starts_with("断片 snippets/api.md の 3 行目の API 仕様: "),
+            "{diags:?}"
+        );
+        assert_eq!(
+            diags[0].span.unwrap().start_line,
+            5,
+            "取り込んだフェンスを指す"
+        );
+        // file: の失敗は core が同じ位置に報告する
+        let refs = setoka_core::validate_spec_refs(&pages, dir.path(), &opts);
+        assert_eq!(rules(&refs), vec!["spec-error"]);
+        assert!(refs[0].message.contains("7 行目の API 仕様: "), "{refs:?}");
     }
 }

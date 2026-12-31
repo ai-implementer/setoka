@@ -43,8 +43,9 @@ pub use cache::{BuildCache, CacheStats, CachedBody, CachedMeta, CachedSection, S
 pub use diagnostics::{DiagBase, Diagnostic, Severity};
 pub use error::{CoreError, FrontmatterProblem};
 pub use include::{
-    FileDeps, IncludeRef, SpecRefError, SpecSource, collect_include_specs, resolve_include,
-    resolve_spec_file, resolve_spec_source, validate_includes, validate_spec_refs,
+    FileDeps, IncludeRef, RenderedFence, SpecRefError, SpecSource, collect_include_specs,
+    collect_rendered_fences, resolve_include, resolve_spec_file, resolve_spec_source,
+    validate_includes, validate_spec_refs,
 };
 pub use linkcheck::{ExternalLink, LinkReport};
 pub use markdown::crossref::CaptionKind;

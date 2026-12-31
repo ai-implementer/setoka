@@ -15,11 +15,12 @@
 //!   二相方式）、訪問スタック `stack`（文書キー＋ポインタ）で循環をガードする。
 //!   循環・未解決・リモート参照・読み込み失敗は本文の外に注記を出すに留める
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
 use crate::escape_html as esc;
+use crate::refs::{self, Node, RefSite, Visited};
 use crate::{Issue, Rendered, SpecFiles, SpecKind, Warning, error_box};
 
 /// 入れ子スキーマ描画の深さ上限（これを超えたら「以降省略」）
@@ -45,6 +46,14 @@ fn failed(message: &str, warning: String, source: &str) -> Rendered {
             file: None,
             message: warning,
         }],
+    }
+}
+
+/// 文書全体の位置の種類（`$ref` をたどる始まり）
+fn root_node(kind: SpecKind) -> Node {
+    match kind {
+        SpecKind::OpenApi => Node::Document,
+        SpecKind::JsonSchema => Node::Schema,
     }
 }
 
@@ -92,7 +101,7 @@ pub(crate) fn render(
     let main_key = origin
         .map(|o| normalize_rel_path("", o).unwrap_or_else(|_| o.to_string()))
         .unwrap_or_default();
-    let docs = load_documents(&main_key, value, files);
+    let docs = load_documents(&main_key, value, root_node(kind), files);
     let root = docs
         .docs
         .get(&main_key)
@@ -153,8 +162,22 @@ pub(crate) fn check(
     let main_key = origin
         .map(|o| normalize_rel_path("", o).unwrap_or_else(|_| o.to_string()))
         .unwrap_or_default();
-    let docs = load_documents(&main_key, value, files);
-    let mut failed: Vec<_> = docs.failed.iter().collect();
+    let docs = load_documents(&main_key, value, root_node(kind), files);
+    // 途中に `$id` のあるスキーマの中からだけ参照しているファイルは、基準を決められないので報告しない
+    let wanted: HashSet<String> = docs
+        .sites
+        .iter()
+        .filter(|site| !site.rebased)
+        .filter_map(|site| {
+            let (path, _) = split_file_ref(&site.target)?;
+            normalize_rel_path(&parent_dir(&site.doc), &percent_decode(path)).ok()
+        })
+        .collect();
+    let mut failed: Vec<_> = docs
+        .failed
+        .iter()
+        .filter(|(path, _)| wanted.contains(*path))
+        .collect();
     failed.sort_by(|a, b| a.0.cmp(b.0)); // HashMap の順序は不定なので安定させる
     for (path, reason) in failed {
         // reason 側が既にパスを含む（「仕様ファイル X を読めません」）ことがあるので
@@ -170,94 +193,90 @@ pub(crate) fn check(
             fatal: !reason.contains("参照ファイルが多すぎます"),
         });
     }
+    // 読み込めた文書の中の参照（指す先の有無・行き着かない循環）
+    issues.extend(refs::check(&docs, &main_key));
     issues
 }
 
 /// メイン文書と、そこから `$ref` で到達できる参照先ファイル群（描画前に全ロード済み）
-struct DocSet {
+pub(crate) struct DocSet {
     /// 正規化済みルート相対パス → パース済み文書（メイン文書は origin キーか空文字）
-    docs: HashMap<String, Value>,
+    /// （`Box` は、たどった値をアドレスで覚えている間に表が伸びても動かないようにするため）
+    pub(crate) docs: HashMap<String, Box<Value>>,
     /// 読み込み・パースに失敗したファイル → 理由（描画時に注記として出す）
     failed: HashMap<String, String>,
     /// 読み込み・パースの失敗の警告（見つけた順。[`crate::Rendered::warnings`] に入る）
     warnings: Vec<Warning>,
+    /// たどった `$ref`（メイン文書の文書順、続けて参照で届いた順）
+    pub(crate) sites: Vec<RefSite>,
 }
 
-/// メイン文書から到達可能な参照ファイルをワークリストで全ロードする。
-/// 既にキーがあるファイルは再ロードしない = ロード段の循環は構造的に起きない
-fn load_documents(main_key: &str, main: Value, files: &dyn SpecFiles) -> DocSet {
-    let mut docs = HashMap::new();
-    let mut failed: HashMap<String, String> = HashMap::new();
-    let mut warnings = Vec::new();
-    let mut pending: Vec<String> = Vec::new();
-
-    collect_file_refs(main_key, &main, &mut pending);
-    docs.insert(main_key.to_string(), main);
-
-    while let Some(path) = pending.pop() {
-        if docs.contains_key(&path) || failed.contains_key(&path) {
-            continue;
-        }
-        // メイン文書を除いた、読み込めた参照ファイルの数で上限を判定する（`failed` は数えない）
-        if docs.len() > MAX_FILES {
-            failed.insert(
-                path,
-                format!("参照ファイルが多すぎます（上限 {MAX_FILES}）"),
-            );
-            continue;
-        }
-        match files.read(&path) {
-            Err(reason) => {
-                warnings.push(Warning {
-                    file: Some(path.clone()),
-                    message: format!("仕様ファイルの読み込みに失敗: {reason}"),
-                });
-                failed.insert(path, reason);
-            }
-            Ok(text) => match shikuwasa::to_json(&text) {
-                Err(e) => {
-                    warnings.push(Warning {
-                        file: Some(path.clone()),
-                        message: format!("仕様ファイルのパースに失敗: {e}"),
-                    });
-                    failed.insert(path, format!("パースに失敗しました: {e}"));
-                }
-                Ok(v) => {
-                    collect_file_refs(&path, &v, &mut pending);
-                    docs.insert(path, v);
-                }
-            },
-        }
-    }
-    DocSet {
-        docs,
-        failed,
-        warnings,
-    }
-}
-
-/// 文書 `doc_key` 内の全 `$ref` からファイル参照を集める（正規化済みパスで push）。
-/// 正規化に失敗する参照（ルート外等）は描画時に同じ分類が注記を出すのでここでは捨てる
-fn collect_file_refs(doc_key: &str, v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::Object(map) => {
-            if let Some(Value::String(r)) = map.get("$ref")
-                && let Some((path, _)) = split_file_ref(r)
-                && let Ok(norm) = normalize_rel_path(&parent_dir(doc_key), path)
+/// メイン文書から `$ref` をたどり、届いたファイルを読み込む。既にキーがあるファイルは再ロードせず、同じ値も
+/// 2 回たどらないので、循環しても止まる。どこを参照とみなすかは `refs.rs`
+fn load_documents(main_key: &str, main: Value, node: Node, files: &dyn SpecFiles) -> DocSet {
+    let mut set = DocSet {
+        docs: HashMap::from([(main_key.to_string(), Box::new(main))]),
+        failed: HashMap::new(),
+        warnings: Vec::new(),
+        sites: Vec::new(),
+    };
+    let mut visited = Visited::default();
+    let mut queue = VecDeque::from([(main_key.to_string(), String::new(), node, false)]);
+    while let Some((doc, pointer, node, rebased)) = queue.pop_front() {
+        let sites = refs::collect(&doc, &set.docs[&doc], &pointer, node, rebased, &mut visited);
+        for site in sites {
+            // 正規化に失敗する参照（ルート外等）は描画と検査が同じ分類で扱うので、ここでは読まない
+            if let Some((path, _)) = split_file_ref(&site.target)
+                && let Ok(norm) = normalize_rel_path(&parent_dir(&site.doc), &percent_decode(path))
             {
-                out.push(norm);
+                load_file(norm, &mut set, files);
             }
-            for val in map.values() {
-                collect_file_refs(doc_key, val, out);
+            if let Located::Found {
+                doc,
+                pointer,
+                value,
+            } = locate(&set, &site.doc, &site.target)
+                && !visited.contains(value, site.node, site.rebased)
+            {
+                queue.push_back((doc, pointer, site.node, site.rebased));
             }
+            set.sites.push(site);
         }
-        Value::Array(arr) => {
-            for val in arr {
-                collect_file_refs(doc_key, val, out);
-            }
-        }
-        _ => {}
     }
+    set
+}
+
+/// 参照先のファイルを 1 つ読む（読んだか失敗したものは何もしない）
+fn load_file(path: String, set: &mut DocSet, files: &dyn SpecFiles) {
+    if set.docs.contains_key(&path) || set.failed.contains_key(&path) {
+        return;
+    }
+    // メイン文書を除いた、読み込めた参照ファイルの数で上限を判定する（`failed` は数えない）
+    if set.docs.len() > MAX_FILES {
+        set.failed.insert(
+            path,
+            format!("参照ファイルが多すぎます（上限 {MAX_FILES}）"),
+        );
+        return;
+    }
+    let (warning, reason) = match files.read(&path) {
+        Err(reason) => (format!("仕様ファイルの読み込みに失敗: {reason}"), reason),
+        Ok(text) => match shikuwasa::to_json(&text) {
+            Ok(v) => {
+                set.docs.insert(path, Box::new(v));
+                return;
+            }
+            Err(e) => (
+                format!("仕様ファイルのパースに失敗: {e}"),
+                format!("パースに失敗しました: {e}"),
+            ),
+        },
+    };
+    set.warnings.push(Warning {
+        file: Some(path.clone()),
+        message: warning,
+    });
+    set.failed.insert(path, reason);
 }
 
 /// `$ref` の解決結果
@@ -276,6 +295,79 @@ enum Resolved<'a> {
     Failed(String),
     /// 文書は読めたがポインタ先が存在しない
     Unresolved,
+}
+
+/// `$ref` の指す先（[`locate`]）。描画（[`Renderer::resolve_in`]）と検査（`refs.rs`）が共有する
+pub(crate) enum Located<'a> {
+    /// 見つかった（pointer は実際に引けた JSON ポインタ）
+    Found {
+        doc: String,
+        pointer: String,
+        value: &'a Value,
+    },
+    /// リモート参照など対応しない形式
+    Unsupported,
+    /// パスの正規化の失敗（基準のディレクトリの外など）
+    BadPath(String),
+    /// 参照先のファイルの読み込み・パースの失敗
+    FailedFile(String),
+    /// 文書は読めたがポインタ先が存在しない
+    Unresolved,
+}
+
+/// `$ref` の文字列 `r` を `base_doc` 基準で分類し、指す先を引く。循環は見ない
+pub(crate) fn locate<'a>(docs: &'a DocSet, base_doc: &str, r: &str) -> Located<'a> {
+    let (doc, ptr) = if let Some(ptr) = r.strip_prefix('#') {
+        (base_doc.to_string(), ptr)
+    } else if let Some((path, ptr)) = split_file_ref(r) {
+        match normalize_rel_path(&parent_dir(base_doc), &percent_decode(path)) {
+            Ok(norm) => (norm, ptr),
+            Err(reason) => return Located::BadPath(reason),
+        }
+    } else {
+        return Located::Unsupported;
+    };
+    if let Some(reason) = docs.failed.get(&doc) {
+        return Located::FailedFile(reason.clone());
+    }
+    let Some(root) = docs.docs.get(&doc) else {
+        // load_documents が、描画で出す参照をすべてたどるため通常来ない
+        return Located::FailedFile("参照先を読み込めませんでした".to_string());
+    };
+    // `$ref` は URI なので、フラグメントを戻してから JSON ポインタとして読む（RFC 6901 の 6 節）。戻す前の
+    // 文字列で先に引くと、`a%20b` という名前の別の定義に当たる（PR #158 のレビュー指摘）
+    let pointer = percent_decode(ptr);
+    match root.pointer(&pointer) {
+        Some(value) => Located::Found {
+            doc,
+            pointer,
+            value,
+        },
+        None if pointer.starts_with('/') => Located::Unresolved,
+        // `/` で始まらないのは `$anchor`（`#User`）。対応していないので、有無を決められない
+        None => Located::Unsupported,
+    }
+}
+
+/// `%XX` を戻す。不正な並び・UTF-8 にならない結果は元のまま
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(&hi), Some(&lo)) = (bytes.get(i + 1), bytes.get(i + 2))
+            && let (Some(hi), Some(lo)) = (hex(hi), hex(lo))
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
 /// 描画対象の仕様バージョン（JSON Schema 単体は V3 扱いで固定。参照しない）
@@ -326,30 +418,17 @@ impl<'a> Renderer<'a> {
 
     /// `$ref` を `base_doc` 基準で分類・解決する（描画はしない）。循環チェックまで行う
     fn resolve_in(&self, base_doc: &str, r: &str) -> Resolved<'a> {
-        let (doc_key, pointer) = if let Some(ptr) = r.strip_prefix('#') {
-            (base_doc.to_string(), ptr.to_string())
-        } else if let Some((path, ptr)) = split_file_ref(r) {
-            match normalize_rel_path(&parent_dir(base_doc), path) {
-                Ok(norm) => (norm, ptr.to_string()),
-                Err(reason) => return Resolved::Failed(reason),
+        let (doc_key, pointer, value) = match locate(self.docs, base_doc, r) {
+            Located::Found {
+                doc,
+                pointer,
+                value,
+            } => (doc, pointer, value),
+            Located::Unsupported => return Resolved::Unsupported,
+            Located::BadPath(reason) | Located::FailedFile(reason) => {
+                return Resolved::Failed(reason);
             }
-        } else {
-            return Resolved::Unsupported;
-        };
-        if let Some(reason) = self.docs.failed.get(&doc_key) {
-            return Resolved::Failed(reason.clone());
-        }
-        let Some(root) = self.docs.docs.get(&doc_key) else {
-            // load_documents が到達可能な参照を全て処理するため通常来ない
-            return Resolved::Failed("参照先を読み込めませんでした".to_string());
-        };
-        let value = if pointer.is_empty() {
-            root
-        } else {
-            match root.pointer(&pointer) {
-                Some(v) => v,
-                None => return Resolved::Unresolved,
-            }
+            Located::Unresolved => return Resolved::Unresolved,
         };
         if self
             .stack
@@ -1101,7 +1180,7 @@ fn code(text: &str) -> String {
 }
 
 /// `$ref` の文字列を取り出す
-fn ref_str(schema: &Value) -> Option<&str> {
+pub(crate) fn ref_str(schema: &Value) -> Option<&str> {
     schema.get("$ref").and_then(|v| v.as_str())
 }
 
@@ -1221,7 +1300,7 @@ fn status_class(code: &str) -> &'static str {
 
 /// JSON Pointer のトークンエスケープ（RFC 6901: `~` → `~0`、`/` → `~1`）。
 /// スキーマ一覧の循環ガードで $ref 側のポインタ表現と一致させるために使う
-fn pointer_escape(s: &str) -> String {
+pub(crate) fn pointer_escape(s: &str) -> String {
     s.replace('~', "~0").replace('/', "~1")
 }
 
@@ -1998,12 +2077,12 @@ paths:
         );
     }
 
-    /// PR #109 のレビュー指摘: check が見るのは別ファイルの参照まで。文書の中の参照（`#/...`）の
-    /// 指す先が無くても check は何も返さない（描画では注記になる。README と rustdoc に書いた範囲）
+    /// 文書の中の参照（`#/...`）の指す先が無いと、check は報告し（v0.24 Phase 118）、描画は注記にする
     #[test]
-    fn 文書の中の参照の指す先が無くても_check_は返さず描画は注記にする() {
+    fn 文書の中の参照の指す先が無ければ_check_は報告し描画は注記にする() {
         let src = "openapi: 3.0.0\ninfo: {title: t, version: \"1\"}\npaths: {}\ncomponents:\n  schemas:\n    A: {$ref: \"#/components/schemas/Nope\"}\n";
-        assert!(crate::check(SpecKind::OpenApi, src, None, &NoFiles).is_empty());
+        let issues = crate::check(SpecKind::OpenApi, src, None, &NoFiles);
+        assert!(issues.len() == 1 && issues[0].fatal, "{issues:?}");
         let out = crate::render(SpecKind::OpenApi, src, None, &NoFiles);
         assert!(out.html.contains("api-ref"), "{}", out.html);
         assert!(out.warnings.is_empty());
