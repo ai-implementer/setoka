@@ -37,8 +37,22 @@ fn pages_of(sources: &[String], opts: &MarkdownOptions) -> Vec<Page> {
     pages
 }
 
+/// 用語辞書は、文字参照や記号を含む語も当たるように選ぶ
+fn lint_options() -> LintOptions {
+    let term = |to: &str, from: &str| (to.to_string(), vec![from.to_string()]);
+    LintOptions {
+        terms: [
+            term("Cpp", "C++"),
+            term("二", "2"),
+            term("サーバ", "サーバー"),
+        ]
+        .into(),
+        ..LintOptions::default()
+    }
+}
+
 fn format(page: &Page, opts: &MarkdownOptions) -> String {
-    format_document(page, opts).unwrap()
+    format_document(page, opts, &lint_options()).unwrap()
 }
 
 /// 整形で変わってはいけないもの
@@ -46,7 +60,7 @@ fn meaning(page: &Page, opts: &MarkdownOptions) -> String {
     let html = render_body_html(page, opts, &NoopCodeBlockRenderer, &NoopUrlRewriter, None)
         .unwrap()
         .html;
-    let lint = LintOptions::default();
+    let lint = lint_options();
     let diags = lint_page(page, opts, &lint).unwrap();
     let kept = apply_suppressions(diags, std::slice::from_ref(page), opts, &lint);
     let mut diags: Vec<String> = kept
@@ -226,6 +240,16 @@ impl Random {
     }
 }
 
+/// 文字に戻ると表記ゆれの検査の結果が変わり、整形を見送る語。多いと見送ってばかりになるので、たまに混ぜる
+const REFERENCES: &[&str] = &[
+    "&#50;",
+    "&#xFF21;",
+    "&#xFF76;",
+    "&#xFF65;",
+    "C&#43;&#43;",
+    "サ&#12540;バー",
+];
+
 const WORDS: &[&str] = &[
     "本文",
     "「引用」",
@@ -249,10 +273,6 @@ const WORDS: &[&str] = &[
     "&amp;",
     "&lt;b&gt;",
     "&copy;",
-    "&#50;",
-    "&#xFF21;",
-    "&#xFF76;",
-    "サ&#12540;バー",
     "caf&eacute;",
     "www.example.com/ＡＢＣ",
     "&nbsp;",
@@ -308,7 +328,8 @@ fn inline(r: &mut Random, depth: usize) -> String {
                 _ => format!("_{inner}_"),
             }
         } else {
-            r.pick(WORDS).to_string()
+            let words = if r.below(40) == 0 { REFERENCES } else { WORDS };
+            r.pick(words).to_string()
         };
         out.push_str(&word);
         out.push_str(r.pick(&["", "", " ", "の", "、"]));
@@ -491,7 +512,7 @@ fn 作った原稿は整形で壊れない() {
             .filter(|p| format(p, &opts) == p.source)
             .count();
         println!("{count} 件中 {same} 件は整形で変わらない");
-        assert!(same * 10 < count * 7, "{same} 件が整形されない");
+        assert!(same * 3 < count * 2, "{same} 件が整形されない");
     }
 }
 

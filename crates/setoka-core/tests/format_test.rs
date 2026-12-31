@@ -16,7 +16,12 @@ fn page_from(source: &str) -> Page {
 }
 
 fn format_str(source: &str) -> String {
-    format_document(&page_from(source), &MarkdownOptions::default()).unwrap()
+    format_document(
+        &page_from(source),
+        &MarkdownOptions::default(),
+        &setoka_core::LintOptions::default(),
+    )
+    .unwrap()
 }
 
 const SAMPLE: &str = r#"---
@@ -245,7 +250,12 @@ fn math_無効なら_dollar_はテキストのまま() {
         math: false,
         ..MarkdownOptions::default()
     };
-    let out = format_document(&page_from("# t\n\n式 $x^2$ と $5 の話。\n"), &opts).unwrap();
+    let out = format_document(
+        &page_from("# t\n\n式 $x^2$ と $5 の話。\n"),
+        &opts,
+        &setoka_core::LintOptions::default(),
+    )
+    .unwrap();
     assert!(out.contains("式 $x^2$ と $5 の話。"), "out:\n{out}");
 }
 
@@ -584,11 +594,22 @@ fn 参照されていない脚注の中も確かめる() {
 /// 文字参照が文字に戻ると、表記ゆれの検査の対象になる（PR #163 のレビュー指摘）
 #[test]
 fn 表記ゆれの検査の対象が変わる文字参照は整形しない() {
-    for text in ["&#xFF21; です。", "&#xFF76;ナ", "サ&#12540;バー", "&#50;月"] {
+    for text in [
+        "&#xFF21; です。",
+        "&#xFF76;ナ",
+        "サ&#12540;バー",
+        "A&#xFF61;B",
+        "A&#xFF62;B",
+        "A&#xFF63;B",
+        "A&#xFF64;B",
+        "A&#xFF65;B",
+    ] {
         let src = format!("# 題\n\n* 項目\n\n{text}\n");
         assert_eq!(format_str(&src), src);
     }
     for text in [
+        "&#50;月",
+        "C&#43;&#43;",
         "&copy; 2026",
         "A&mdash;B",
         "caf&eacute;",
@@ -665,4 +686,18 @@ fn コードブロックの中は記法の復元をしない() {
 fn 定義リストの説明の外の段落が変わる原稿は整形しない() {
     let src = "- 本文\n      <div>\n  \n  用語\n  : 説明\n";
     assert_eq!(format_str(src), src);
+}
+
+/// 用語辞書の検査の結果も変えない。記号入りの語でも、辞書に無ければ整形する（PR #163 のレビュー指摘）
+#[test]
+fn 用語辞書の検査の結果が変わる文字参照は整形しない() {
+    let lint = setoka_core::LintOptions {
+        terms: [("Cpp".to_string(), vec!["C++".to_string()])].into(),
+        ..Default::default()
+    };
+    let format =
+        |src: &str| format_document(&page_from(src), &MarkdownOptions::default(), &lint).unwrap();
+    let src = "* C&#43;&#43;\n";
+    assert_eq!(format(src), src);
+    assert_eq!(format("* C&#43;\n"), "- C+\n");
 }

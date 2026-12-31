@@ -80,7 +80,7 @@ pub(crate) fn collect(
             // 改行コードだけの違いは差分にしない（Windows の git は CRLF で取り出す。Phase 87）
             if fmt
                 && !setoka_core::same_ignoring_line_endings(
-                    &setoka_core::format_document(page, opts)?,
+                    &setoka_core::format_document(page, opts, &lint)?,
                     &page.source,
                 )
             {

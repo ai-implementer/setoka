@@ -598,7 +598,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
     バイト列をそのまま使う（`original_of_lf`）。全文を戻すと LF と CRLF が混ざった属性行が
     そろってしまう（PR #54 のレビュー指摘）
   - **整形で表示が変わるページは整形しない**（`format_document` が、整形の前後の HTML・列の数を超えた表のセル・
-    表記ゆれの検査の対象になる文字・抑制コメントの対象を `first_loss` で確かめる。確かめる側は、整形と同じ構文木（参照の無い脚注も残す）で見る。v0.24 Phase 120）。comrak の整形が、隣り合う強調や `[` に続く URL などを壊すため。壊れる書き方を 1 つずつ除く方法に
+    表記ゆれの検査の結果（hebesu と用語辞書）・抑制コメントの対象を `first_loss` で確かめる。確かめる側は、整形と同じ構文木（参照の無い脚注も残す）で見る。v0.24 Phase 120）。comrak の整形が、隣り合う強調や `[` に続く URL などを壊すため。壊れる書き方を 1 つずつ除く方法に
     しない。`crates/setoka-core/tests/format_corpus.rs` が、決まった種から作る 2,000 件と docs・雛形の原稿で確かめる。
     整形や comrak の版を変えたら、`FORMAT_CORPUS_SEED` と `FORMAT_CORPUS_COUNT` で種と件数を変えて広く試す
 - **原稿への書き込みは `commands::rewrite_source` を必ず通す**（fmt / lint --fix。Phase 85）。

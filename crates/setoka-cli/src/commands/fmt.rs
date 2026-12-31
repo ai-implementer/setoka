@@ -23,12 +23,13 @@ pub fn run(cx: &crate::cx::Cx, check: bool, diff: bool) -> anyhow::Result<ExitCo
 
     let pages = setoka_core::build_source_pages(&rc.content_dir, &rc.config.input.ignore, &opts)?;
 
+    let lint = super::diag::lint_options(&rc, super::diag::Evaluates::Lint);
     let mut changed = 0usize;
     // 合成ページ（用語集）は原稿ではないので整形対象外。書き込み先のパスは原稿のページにしか
     // 無い（`source_pages`。以前は否定のフィルタで外していて、外し忘れると実在しない
     // content/glossary.md を新規作成した）
     for (page, src) in setoka_core::source_pages(&pages) {
-        let formatted = setoka_core::format_document(page, &opts)?;
+        let formatted = setoka_core::format_document(page, &opts, &lint)?;
         // 改行コードだけの違いは差分にしない（整形結果は原稿の改行コードで返る。Windows の git は
         // 既定で CRLF で取り出すので、LF で比べると全ファイルが差分になっていた。Phase 87）
         if setoka_core::same_ignoring_line_endings(&formatted, &page.source) {
