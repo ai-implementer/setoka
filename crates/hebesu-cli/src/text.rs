@@ -18,7 +18,7 @@ pub fn markdown_ranges(source: &str) -> Vec<Range<usize>> {
     let arena = Arena::new();
     let root = parse_document(&arena, source, &options());
     let lines = line_starts(source);
-    let urls = url_ranges(source);
+    let urls = url_ranges(source, true);
     let mut out = Vec::new();
     for node in root.descendants() {
         let data = node.data.borrow();
@@ -173,8 +173,9 @@ fn heading_text<'a>(heading: &'a AstNode<'a>) -> String {
     out
 }
 
-/// リンクの `#` より前（`to`）が、`path` のファイル自身を指すか
+/// リンクの `#` より前（`to`）が、`path` のファイル自身を指すか。`?view=full` のようなクエリは見ない
 fn is_self(to: &str, path: &Path) -> bool {
+    let to = to.split('?').next().unwrap_or_default();
     if to.is_empty() {
         return true;
     }
@@ -286,10 +287,11 @@ pub fn prose(source: &str, range: Range<usize>, urls: &[Range<usize>]) -> Vec<Ra
 /// 原文の中の URL（`scheme://` から始まるもの）の範囲。
 ///
 /// テキストノードごとではなく原文で探す（`file:///tmp/_archive_/Ａ.md` は、`_archive_` が強調になって
-/// ノードが分かれる。PR #161 のレビュー指摘）。空白・`<`・`>`・`"`・`` ` ``・`|`・`**`・`~~` と、開きの無い閉じ括弧で
-/// 終わりとみなす。日本語のファイル名は全角の括弧や句読点を含むので、そこでは終わらない（どこまでが URL か
-/// 決められないときは、検査しないほうを選ぶ）
-pub fn url_ranges(source: &str) -> Vec<Range<usize>> {
+/// ノードが分かれる。PR #161 のレビュー指摘）。空白・`<`・`>`・`"`・`` ` ``・`|` と、開きの無い閉じ括弧で終わりとみなす。
+/// 日本語のファイル名は全角の括弧や句読点を含むので、そこでは終わらない（どこまでが URL か決められないときは、
+/// 検査しないほうを選ぶ）。`**`・`~~` は URL の中にもある（`s3://b/**/a`・`~~old`）ので、Markdown で URL のすぐ前に同じ
+/// 記号があり、後ろに `/` が続かないときだけ、装飾の閉じとみなす
+pub fn url_ranges(source: &str, markdown: bool) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut from = 0;
     while let Some(at) = source[from..].find("://") {
@@ -300,7 +302,10 @@ pub fn url_ranges(source: &str) -> Vec<Range<usize>> {
             .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
             .count();
         let body = colon + 3;
-        let end = body + url_len(&source[body..]);
+        let closer = ["**", "~~"]
+            .into_iter()
+            .find(|m| markdown && source[..colon - scheme].ends_with(m));
+        let end = body + url_len(&source[body..], closer);
         if scheme > 0 && end > body {
             out.push(colon - scheme..end);
         }
@@ -309,7 +314,7 @@ pub fn url_ranges(source: &str) -> Vec<Range<usize>> {
     out
 }
 
-fn url_len(rest: &str) -> usize {
+fn url_len(rest: &str, closer: Option<&str>) -> usize {
     const PAIRS: [(char, char); 5] = [
         ('(', ')'),
         ('（', '）'),
@@ -327,8 +332,9 @@ fn url_len(rest: &str) -> usize {
             None => {
                 c.is_whitespace()
                     || matches!(c, '<' | '>' | '"' | '`' | '|')
-                    || rest[i..].starts_with("**")
-                    || rest[i..].starts_with("~~")
+                    || closer
+                        .and_then(|m| rest[i..].strip_prefix(m))
+                        .is_some_and(|after| !after.starts_with('/'))
             }
         };
         if ends {
@@ -423,7 +429,15 @@ mod tests {
     #[test]
     fn 自分自身へのリンク() {
         let path = Path::new("/docs/guide/題.md");
-        for to in ["", "題.md", "./題.md", "../guide/題.md", "%E9%A1%8C.md"] {
+        for to in [
+            "",
+            "?view=full",
+            "題.md?view=full",
+            "題.md",
+            "./題.md",
+            "../guide/題.md",
+            "%E9%A1%8C.md",
+        ] {
             assert!(is_self(to, path), "{to}");
         }
         for to in ["b.md", "../題.md", "/題.md", "https://e.com/題.md"] {

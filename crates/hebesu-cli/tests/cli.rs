@@ -245,3 +245,13 @@ fn fix_は自分自身へのリンクが指す見出しを残す() {
     assert_eq!(read("page.md"), source);
     assert_eq!(read("b.md"), "## API\n\n[別](c.md#ａｐｉ)\n");
 }
+
+/// 素のテキストの URL は、`**`・`~~` があっても次の空白まで変えない（PR #161 のレビュー指摘）
+#[test]
+fn 素のテキストの_url_は空白まで変えない() {
+    let source = "**file:///tmp/~~old~~/資料Ａ.pdf** と s3://b/**/Ａ ";
+    let dir = project(&[("a.txt", &format!("{source}Ｂ\n"))]);
+    assert_eq!(hebesu(dir.path(), &["--fix"]).code, Some(0));
+    let read = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    assert_eq!(read, format!("{source}B\n"));
+}

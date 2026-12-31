@@ -3,3 +3,4 @@
 9 fullwidth-alphanumeric D
 9 term-variant データベース
 9 fullwidth-alphanumeric DB
+13 fullwidth-alphanumeric F

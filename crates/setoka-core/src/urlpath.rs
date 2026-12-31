@@ -113,7 +113,7 @@ pub fn split_suffix(url: &str) -> (&str, &str) {
 pub enum LinkTarget<'a> {
     /// 空の URL
     Empty,
-    /// 同じページの見出し（`#frag`。値は `#` の後ろ）
+    /// 同じページの見出し（`#frag`・`?query#frag`。値は `#` の後ろ）
     Fragment(&'a str),
     /// 外部（スキーム付き・`mailto:` 等。[`is_external_url`]）
     External,
@@ -148,6 +148,13 @@ pub fn classify_link(url: &str) -> LinkTarget<'_> {
         return LinkTarget::External;
     }
     let (path, suffix) = split_suffix(url);
+    // `?view=full#a` は、クエリだけが違う同じページ
+    if path.is_empty() {
+        return match LinkTarget::fragment(suffix) {
+            Some(frag) => LinkTarget::Fragment(frag),
+            None => LinkTarget::Other,
+        };
+    }
     if let Some(rest) = path.strip_prefix('/') {
         return LinkTarget::Absolute { rest, suffix };
     }
@@ -243,6 +250,8 @@ mod tests {
     fn リンクの_url_を分類する() {
         assert_eq!(classify_link(""), LinkTarget::Empty);
         assert_eq!(classify_link("#a"), LinkTarget::Fragment("a"));
+        assert_eq!(classify_link("?v=1#a"), LinkTarget::Fragment("a"));
+        assert_eq!(classify_link("?v=1"), LinkTarget::Other);
         assert_eq!(classify_link("https://example.com/"), LinkTarget::External);
         assert_eq!(classify_link("mailto:a@example.com"), LinkTarget::External);
         assert_eq!(
