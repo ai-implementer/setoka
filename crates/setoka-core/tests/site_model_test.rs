@@ -563,7 +563,7 @@ fn 用語集ページは_fmt_の正規形と一致する() {
     let site = build_site_model(dir.path(), &[], &opts).unwrap();
     let page = site.pages.iter().find(|p| p.is_generated()).unwrap();
     assert_eq!(
-        setoka_core::format_document(page, &opts).unwrap(),
+        setoka_core::format_document(page, &opts, &setoka_core::LintOptions::default()).unwrap(),
         page.source,
         "生成 Markdown が fmt の正規形でない"
     );
@@ -615,7 +615,8 @@ fn 用語集の用語は_markdown_の記号を文字のまま出す() {
         expected.sort_unstable();
         assert_eq!(titles, expected, "math = {math}");
         assert_eq!(
-            setoka_core::format_document(page, &opts).unwrap(),
+            setoka_core::format_document(page, &opts, &setoka_core::LintOptions::default())
+                .unwrap(),
             page.source,
             "生成 Markdown が fmt の正規形でない（math = {math}）"
         );
@@ -782,7 +783,7 @@ fn 検索結果ページのタイトルは_markdown_の記号を文字のまま�
     let page = site.pages.iter().find(|p| p.is_generated()).unwrap();
     assert_eq!(page.title, "__検索__ <β>");
     assert_eq!(
-        setoka_core::format_document(page, &opts).unwrap(),
+        setoka_core::format_document(page, &opts, &setoka_core::LintOptions::default()).unwrap(),
         page.source
     );
 }
@@ -828,7 +829,7 @@ fn 検索結果ページが合成されナビには載らない() {
     assert!(!page.emits_page_md(true));
     // fmt の正規形（`setoka check` の整形差分と食い違わない）
     assert_eq!(
-        setoka_core::format_document(page, &opts).unwrap(),
+        setoka_core::format_document(page, &opts, &setoka_core::LintOptions::default()).unwrap(),
         page.source
     );
     // build_source_pages（fmt / lint / check の入力）にも載る = リンク検査の

@@ -173,6 +173,16 @@ jobs:
       - name: doc references
         run: scripts/check-doc-refs.sh
 
+      # 実行権限は編集の道具（sed -i など）で外れることがある。外れると、直に呼ぶ deps.yml や手順が止まる
+      # （v0.23 Phase 115 で起きた。v0.24 Phase 120）
+      - name: scripts の実行権限
+        run: |
+          bad=$(git ls-files -s 'scripts/*.sh' | awk '$1 != "100755" { print $4 }')
+          if [ -n "$bad" ]; then
+            echo "実行権限が無い（git update-index --chmod=+x で付ける）: $bad" >&2
+            exit 1
+          fi
+
       # scripts/ のシェルスクリプトは macOS 標準の Bash 3.2 でも動くように書く（verify スキルがホストで
       # 呼ぶ）。Bash 3.2 は変数の直後の日本語のバイトを変数名に含め、set -u で unbound にするので、
       # 変数は {} で囲む。mapfile・readarray・連想配列（Bash 4 以降）も使わない（v0.20 Phase 93。

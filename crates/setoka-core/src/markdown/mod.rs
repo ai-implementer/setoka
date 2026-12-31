@@ -44,12 +44,13 @@ pub fn escape_html(text: &str) -> String {
     out
 }
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use comrak::nodes::{Ast, AstNode, LineColumn, NodeHtmlBlock, NodeValue};
 use comrak::{
-    Anchorizer, Arena, Options, format_commonmark, format_html_with_plugins, parse_document,
+    Anchorizer, Arena, Options, format_commonmark, format_html, format_html_with_plugins,
+    parse_document,
 };
 
 use crate::MarkdownOptions;
@@ -256,29 +257,50 @@ pub(crate) fn extract_meta(
 /// 抑制コメント（`<!-- setoka-lint-… -->`）の直後には comrak が必ず空行を挿入する
 /// （HtmlBlock 後の blankline）ため、その空行を落として**密着形を正規形**にする。
 /// 照合（suppress.rs）は「空行を飛ばした次の内容行」で行うので、
-/// どちらの形でも抑制の意味は変わらない = 見た目だけの復元
-fn restore_setoka_syntax(body: String) -> String {
-    if !body.contains("{\\#")
+/// どちらの形でも抑制の意味は変わらない = 見た目だけの復元。
+/// リストと定義リストの中では落とさない（空行の有無で項目の段落 `<p>` の有無が変わる。v0.24 Phase 120）。
+///
+/// 空のチェック項目（`- [ ]`）の後ろの空行は comrak が落とし、次の段落が項目に入ってしまうので足す。
+/// コードブロックと複数行の生 HTML の中は触らない（どちらも v0.24 Phase 120）
+fn restore_setoka_syntax(body: String, opts: &MarkdownOptions) -> String {
+    if !body.contains("[ ] \n")
+        && !body.contains("[x] \n")
+        && !body.contains("[X] \n")
+        && !body.contains("{\\#")
         && !body.contains("] -")
         && !body.contains("] +")
         && !body.contains("setoka-lint-")
     {
         return body;
     }
+    let verbatim = verbatim_lines(&body, opts);
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
     let mut out = String::with_capacity(body.len());
     let mut i = 0;
     while i < lines.len() {
+        if verbatim.contains(&(i + 1)) {
+            out.push_str(lines[i]);
+            i += 1;
+            continue;
+        }
         let (text, newline) = match lines[i].strip_suffix('\n') {
             Some(text) => (text, "\n"),
             None => (lines[i], ""),
         };
         out.push_str(&restore_line(text));
         out.push_str(newline);
+        if let Some(blank) = lines
+            .get(i + 1)
+            .and_then(|next| blank_after_task(text, next))
+        {
+            out.push_str(blank);
+            out.push('\n');
+        }
         // 抑制コメント直後の挿入空行を落とす（次が内容行のときだけ = 文末や
         // 連続空行は触らない）。tight リスト内は comrak が空行を入れないため
         // 条件が成立せず、何もしない
         if suppress_comment::is_suppress_comment_line(text)
+            && text.trim_start_matches("> ").starts_with("<!--")
             && i + 2 < lines.len()
             && suppress_comment::is_content_blank(lines[i + 1])
             && !suppress_comment::is_content_blank(lines[i + 2])
@@ -286,6 +308,47 @@ fn restore_setoka_syntax(body: String) -> String {
             i += 1;
         }
         i += 1;
+    }
+    out
+}
+
+/// 空のチェック項目（`- [ ] `）の行の後ろに、項目に入らない行が空行なしで続くとき、間に入れる空行
+/// （引用の中では `>`）。続きが項目の中身（字下げ）か次の項目なら `None`
+fn blank_after_task<'a>(line: &'a str, next: &str) -> Option<&'a str> {
+    /// リストの記号（`- `・`1. `・`1) `）を外す
+    fn item(text: &str) -> Option<&str> {
+        let text = text.trim_start_matches(' ');
+        let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        match rest.len() < text.len() {
+            true => rest.strip_prefix(". ").or(rest.strip_prefix(") ")),
+            false => rest.strip_prefix("- "),
+        }
+    }
+    let indent = |text: &str| text.len() - text.trim_start_matches(' ').len();
+    let quoted = line.len() - line.trim_start_matches(['>', ' ']).len();
+    let (quote, line) = line.split_at(line[..quoted].rfind('>').map_or(0, |at| at + 1));
+    let next = next.strip_prefix(quote)?;
+    let empty_task = matches!(item(line)?, "[ ] " | "[x] " | "[X] ");
+    (empty_task
+        && !next.trim_ascii().is_empty()
+        && indent(next) <= indent(line)
+        && item(next).is_none())
+    .then_some(quote)
+}
+
+/// コードブロックと、複数行の生 HTML の行（1 始まり）
+fn verbatim_lines(source: &str, opts: &MarkdownOptions) -> BTreeSet<usize> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, source, &comrak_options_keep_footnotes(opts));
+    let mut out = BTreeSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let (start, end) = (data.sourcepos.start.line, data.sourcepos.end.line);
+        if matches!(data.value, NodeValue::CodeBlock(_))
+            || matches!(data.value, NodeValue::HtmlBlock(_)) && end > start
+        {
+            out.extend(start..=end);
+        }
     }
     out
 }
@@ -536,16 +599,26 @@ pub(crate) fn extract_text_spans(source: &str, opts: &MarkdownOptions) -> Vec<Te
     let root = parse_document(&arena, source, &comrak_options(opts));
     let lines = line_starts(source);
     let urls = url_ranges(source, &decorated(root, source, &lines));
+    text_spans(root, source, &lines, &urls)
+}
+
+/// `root` の下の、検査する文章（[`extract_text_spans`]）
+fn text_spans<'a>(
+    root: &'a AstNode<'a>,
+    source: &str,
+    lines: &[usize],
+    urls: &[std::ops::Range<usize>],
+) -> Vec<TextSegment> {
     let mut out = Vec::new();
     for node in root.descendants() {
         let data = node.data.borrow();
         if let NodeValue::Text(text) = &data.value
-            && let Some(range) = text_range(text, &data.sourcepos, source, &lines)
-            && !in_autolink(node, source, &lines)
+            && let Some(range) = text_range(text, &data.sourcepos, source, lines)
+            && !in_autolink(node, source, lines)
         {
             let line = data.sourcepos.start.line;
             let base = lines[line - 1];
-            let ranges = prose_ranges(source, range, &urls);
+            let ranges = prose_ranges(source, range, urls);
             out.extend(ranges.into_iter().map(|r| TextSegment {
                 span: SourceSpan {
                     start_line: line,
@@ -711,12 +784,21 @@ fn text_range(
     }
 }
 
-/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）の文言か。文言が URL そのものなので検査しない
+/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）か、URL そのもの（`http://` か `mailto:` を除いたものも）を
+/// 文言にしたリンクの文言か。検査しない
 fn in_autolink<'a>(node: &'a AstNode<'a>, source: &str, lines: &[usize]) -> bool {
     node.ancestors().skip(1).any(|link| {
         let data = link.data.borrow();
-        matches!(data.value, NodeValue::Link(_))
-            && byte_range(&data.sourcepos, lines)
+        let NodeValue::Link(to) = &data.value else {
+            return false;
+        };
+        // 整形は `www.e.com` を `[www.e.com](http://www.e.com)` に、`[a@e.com](mailto:a@e.com)` を `<a@e.com>` に変える
+        let label = collect_text(link);
+        ["http://", "mailto:"]
+            .iter()
+            .any(|scheme| to.url.strip_prefix(scheme) == Some(&label))
+            || to.url == label && label.contains(':')
+            || byte_range(&data.sourcepos, lines)
                 .and_then(|r| source.get(r))
                 .is_none_or(|raw| !raw.starts_with('['))
     })
@@ -904,6 +986,12 @@ pub(crate) struct SuppressComment {
     pub kind: suppress_comment::SuppressCommentKind,
     /// コメント自身の span（invalid / unused の報告位置）
     pub span: SourceSpan,
+    /// 対象の行（1 始まり）= 空行とほかの抑制コメントの行を飛ばした、次の内容行。
+    ///
+    /// 整形が足す行も飛ばす（v0.24 Phase 120）: 脚注の定義の先頭だけの行（`[^1]: 本文` は、整形で本文が次の行に
+    /// 移る）と、記号の違うリストを分ける `<!-- end list -->`。どちらも構文木で見分ける（文字の並びで見分けると、
+    /// 脚注が無効なときの文章やコードブロックの中まで飛ばす。PR #163 のレビュー指摘）
+    pub target_line: Option<usize>,
 }
 
 /// 行単位の抑制コメント（`<!-- setoka-lint-… -->`）を文書順に列挙する（`suppress.rs` 用）。
@@ -919,14 +1007,34 @@ pub(crate) fn extract_suppress_comments(
     source: &str,
     opts: &MarkdownOptions,
 ) -> Vec<SuppressComment> {
+    let arena = Arena::new();
+    suppress_comments(
+        parse_document(&arena, source, &comrak_options(opts)),
+        source,
+    )
+}
+
+fn suppress_comments<'a>(root: &'a AstNode<'a>, source: &str) -> Vec<SuppressComment> {
     use suppress_comment::SuppressCommentKind;
 
-    let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
     let mut out = Vec::new();
+    // 対象にしない行
+    let mut skipped = BTreeSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
         match &data.value {
+            NodeValue::FootnoteDefinition(_) => {
+                let head = data.sourcepos.start.line;
+                if node
+                    .first_child()
+                    .is_some_and(|body| body.data.borrow().sourcepos.start.line > head)
+                {
+                    skipped.insert(head);
+                }
+            }
+            NodeValue::HtmlBlock(nhb) if nhb.literal.trim_ascii() == "<!-- end list -->" => {
+                skipped.insert(data.sourcepos.start.line);
+            }
             NodeValue::HtmlBlock(nhb) => {
                 let first_line = nhb.literal.lines().next().unwrap_or("");
                 let Some(kind) = suppress_comment::classify_comment_line(first_line) else {
@@ -938,7 +1046,11 @@ pub(crate) fn extract_suppress_comments(
                     span.end_line = span.start_line;
                     span.end_col = (span.start_col + first_line.chars().count()).max(1);
                 }
-                out.push(SuppressComment { kind, span });
+                out.push(SuppressComment {
+                    kind,
+                    span,
+                    target_line: None,
+                });
             }
             // 段落中のインラインコメント: `setoka-lint-` 接頭なら「単独行でない」誤用
             NodeValue::HtmlInline(literal)
@@ -947,10 +1059,19 @@ pub(crate) fn extract_suppress_comments(
                 out.push(SuppressComment {
                     kind: SuppressCommentKind::NotStandalone,
                     span: span_of(&data.sourcepos),
+                    target_line: None,
                 });
             }
             _ => {}
         }
+    }
+    for c in &out {
+        skipped.extend(c.span.start_line..=c.span.end_line);
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    for c in &mut out {
+        c.target_line = (c.span.end_line + 1..=lines.len())
+            .find(|n| !skipped.contains(n) && !suppress_comment::is_content_blank(lines[n - 1]));
     }
     out
 }
@@ -1023,20 +1144,258 @@ pub(crate) struct FormattedDocument {
 /// 続く原稿・数式の直後の数字の文字参照など。PR #134 のレビュー指摘）。`setoka fmt` の直後の `fmt --check` が
 /// 差分を出さないよう、出力を整形し直して変わらなくなるまで繰り返す（上限 [`FORMAT_PASSES`] 回）。上限までに
 /// 変わらなくならなければ `None` を返し、呼び出し側は原稿をそのまま使う（整形のたびに変わり続ける原稿を
-/// 書き戻すと、`fmt` の直後の `fmt --check` が差分を出す。PR #134 の 3 回目のレビュー指摘）
+/// 書き戻すと、`fmt` の直後の `fmt --check` が差分を出す。PR #134 の 3 回目のレビュー指摘）。
+///
+/// comrak の整形は、表示を変えることもある（`*注意***重要**の` の太字が消える・URL の中の `&lt;` で
+/// リンクが切れるなど）。書き方を 1 つずつ除くと漏れるので、整形した後の表示を整形の前と比べ、
+/// 違えば整形しない（v0.24 Phase 120。`setoka lint --fix` の [`Outline`] と同じ考え方）。`terms` は `lint.terms` の用語辞書
+/// （表記ゆれの検査の結果も比べる）
 pub(crate) fn format_document(
     source: &str,
     opts: &MarkdownOptions,
-) -> Result<Option<FormattedDocument>, CoreError> {
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Result<Formatted, CoreError> {
     let mut doc = format_document_once(source, opts)?;
     for _ in 1..FORMAT_PASSES {
         let again = format_document_once(&doc.joined(), opts)?;
         if again == doc {
-            return Ok(Some(doc));
+            let formatted = doc.joined();
+            // 整形済みの原稿（ふつうはこちら）は比べるまでもない
+            return Ok(match formatted != source {
+                true => match first_loss(source, &formatted, opts, terms)? {
+                    Some(line) => Formatted::Changed { line },
+                    None => Formatted::Done(doc),
+                },
+                false => Formatted::Done(doc),
+            });
         }
         doc = again;
     }
-    Ok(None)
+    Ok(Formatted::Unstable)
+}
+
+/// [`format_document`] の結果
+pub(crate) enum Formatted {
+    Done(FormattedDocument),
+    /// 整形を繰り返しても結果が変わり続ける
+    Unstable,
+    /// 整形すると表示が変わる・文章が消える・抑制コメントの対象が変わる。`line` は原稿での行（1 始まり）
+    Changed {
+        line: usize,
+    },
+}
+
+/// 整形で失われるものがある最初の行。無ければ `None`
+fn first_loss(
+    before: &str,
+    after: &str,
+    opts: &MarkdownOptions,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Result<Option<usize>, CoreError> {
+    if let Some(line) = first_changed_block(before, after, opts, terms)? {
+        return Ok(Some(line));
+    }
+    if let Some(line) = first_extra_cell(before, opts) {
+        return Ok(Some(line));
+    }
+    if !before.contains("setoka-lint-") {
+        return Ok(None);
+    }
+    // 参照されていない脚注の中のコメントも見る（今は使われないが、参照を足せば使われる）
+    let options = [comrak_options(opts), comrak_options_keep_footnotes(opts)];
+    Ok(options.iter().find_map(|options| {
+        let after = suppressed(after, options, terms);
+        suppressed(before, options, terms)
+            .into_iter()
+            .enumerate()
+            .find(|(i, (_, target))| after.get(*i).map(|(_, t)| t) != Some(target))
+            .map(|(_, (line, _))| line)
+    }))
+}
+
+/// ブロックの中の、表記ゆれの検査の結果。整形は文字参照を文字に戻すので、検査しなかった `&#xFF21;` が `Ａ` になり、
+/// 整形した後に新しい警告が出る。対象の文字をここで定義すると lint とずれるので、hebesu の結果そのものを比べる
+/// （PR #163 のレビュー指摘）。
+///
+/// 長音符のゆれ（`katakana-choon`）は全ページで数えないと決まらないので、カタカナを含む日本語の文字の並びで比べる
+#[derive(Debug, Default, PartialEq)]
+struct Wording {
+    /// ルール・見つけた表記・置き換えの候補
+    found: Vec<(hebesu::Rule, String, Option<String>)>,
+    letters: String,
+}
+
+impl Wording {
+    fn add(&mut self, text: &str, terms: &BTreeMap<String, Vec<String>>) {
+        let found = hebesu::fullwidth_alphanumeric(text)
+            .into_iter()
+            .chain(hebesu::halfwidth_kana(text))
+            .chain(hebesu::term_variants(text, terms));
+        self.found
+            .extend(found.map(|f| (f.rule, f.found, f.suggestion)));
+        let is_japanese = |c: &char| *c > '\u{3000}' && c.is_alphabetic();
+        self.letters.extend(text.chars().filter(is_japanese));
+    }
+}
+
+/// 列の数を超えたセルのある、最初の表の行。表示されないので HTML では分からないが、整形すると原稿から消える
+/// （`| a|b | 説明 |` のように `|` のエスケープを忘れると起きる）
+fn first_extra_cell(source: &str, opts: &MarkdownOptions) -> Option<usize> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, source, &comrak_options_keep_footnotes(opts));
+    let lines = line_starts(source);
+    root.descendants()
+        .filter(|n| matches!(n.data.borrow().value, NodeValue::TableRow(_)))
+        .find_map(|row| {
+            let end = row.last_child()?.data.borrow().sourcepos.end;
+            let start = lines.get(end.line.checked_sub(1)?)? + end.column;
+            let rest = source.get(start..)?.lines().next()?;
+            (!rest.trim_matches(['|', ' ', '\t']).is_empty()).then_some(end.line)
+        })
+}
+
+/// 抑制コメントの対象の行。整形の前後で同じなら、同じ所の同じ警告を抑制している
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Target {
+    /// 行の先頭までの文章の長さ（同じ文の別の行と区別する。行番号は整形で動く）
+    offset: usize,
+    text: String,
+}
+
+/// 抑制コメントごとの、コメントの行と、対象の行・その行の表記ゆれの検査の結果。
+///
+/// 検査の結果をブロックで比べるだけでは、同じ警告が抑制した行から別の行へ移るのを見逃す
+/// （`Node&#46;js` の次の行に `&#78;ode`。PR #163 のレビュー指摘）
+fn suppressed(
+    source: &str,
+    options: &Options,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Vec<(usize, (Option<Target>, Wording))> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, source, options);
+    let mut targets: BTreeMap<usize, Target> = BTreeMap::new();
+    let mut offset = 0;
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let text = match &data.value {
+            NodeValue::Text(text) => text.as_ref(),
+            NodeValue::Code(code) => &code.literal,
+            NodeValue::Math(math) => &math.literal,
+            NodeValue::CodeBlock(code) => &code.info,
+            _ => continue,
+        };
+        let target = targets
+            .entry(data.sourcepos.start.line)
+            .or_insert_with(|| Target {
+                offset,
+                text: String::new(),
+            });
+        target.text.push_str(text);
+        offset += text.len();
+    }
+    let lines = line_starts(source);
+    let urls = url_ranges(source, &decorated(root, source, &lines));
+    let segments = text_spans(root, source, &lines, &urls);
+    suppress_comments(root, source)
+        .iter()
+        .map(|c| {
+            let mut wording = Wording::default();
+            for s in &segments {
+                if Some(s.span.start_line) == c.target_line {
+                    wording.add(&s.text, terms);
+                }
+            }
+            let target = c.target_line.and_then(|n| targets.get(&n).cloned());
+            (c.span.start_line, (target, wording))
+        })
+        .collect()
+}
+
+/// 整形の前後で、表示（HTML）か表記ゆれの検査の結果が変わる最初のブロックの、整形前の行。変わらなければ `None`
+fn first_changed_block(
+    before: &str,
+    after: &str,
+    opts: &MarkdownOptions,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Result<Option<usize>, CoreError> {
+    if let Some(line) = first_difference(before, after, &comrak_options(opts), terms)? {
+        return Ok(Some(line));
+    }
+    // 参照されていない脚注の定義は表示されないが、整形は書き直す（PR #163 のレビュー指摘）
+    match before.contains("[^") {
+        true => first_difference(before, after, &comrak_options_keep_footnotes(opts), terms),
+        false => Ok(None),
+    }
+}
+
+fn first_difference(
+    before: &str,
+    after: &str,
+    options: &Options,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Result<Option<usize>, CoreError> {
+    let mut before = blocks(before, options, terms)?.into_iter();
+    let mut after = blocks(after, options, terms)?.into_iter();
+    let mut last = 1;
+    loop {
+        match (before.next(), after.next()) {
+            (None, None) => return Ok(None),
+            (Some((line, a)), Some((_, b))) if a == b => last = line,
+            (Some((line, _)), _) => return Ok(Some(line)),
+            (None, Some(_)) => return Ok(Some(last)),
+        }
+    }
+}
+
+/// ブロックの HTML と、表記ゆれの検査の結果
+type Shown = (String, Wording);
+
+/// いちばん外側のブロックごとの、原稿での行と、HTML と表記ゆれの検査の結果。情報文字列（`title=` など）も
+/// HTML に含める
+fn blocks(
+    source: &str,
+    options: &Options,
+    terms: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<(usize, Shown)>, CoreError> {
+    // 記号の違う箇条書きが続くとき、整形が間に入れて分けるコメント。表示されない
+    const END_LIST: &str = "<!-- end list -->\n";
+    let arena = Arena::new();
+    let mut options = options.clone();
+    options.render.full_info_string = true;
+    let mut out = Vec::new();
+    let root = parse_document(&arena, source, &options);
+    // 整形は、定義リストの説明の前に空行を足すことがある。説明が段落（`<p>`）になるだけなので、前後とも段落として比べる
+    for node in root.descendants() {
+        if let NodeValue::DescriptionItem(item) = &mut node.data.borrow_mut().value {
+            item.tight = false;
+        }
+    }
+    let lines = line_starts(source);
+    let urls = url_ranges(source, &decorated(root, source, &lines));
+    for node in root.children() {
+        let mut html = String::new();
+        format_html(node, &options, &mut html)?;
+        let mut html = html.replace(END_LIST, "");
+        // リストの詰め方（tight）は、項目の段落の `<p>` で HTML に出る。注記の中の段落には comrak が必ず `<p>` を
+        // 付けるが、折りたたみ（`[!NOTE]-`）は外側のリストの詰め方に従うので、ここで足して比べる
+        for alert in node.descendants() {
+            if matches!(alert.data.borrow().value, NodeValue::Alert(_)) {
+                for list in alert.ancestors() {
+                    if let NodeValue::List(list) = &list.data.borrow().value {
+                        html.push_str(if list.tight { "tight" } else { "loose" });
+                    }
+                }
+            }
+        }
+        let mut wording = Wording::default();
+        for s in text_spans(node, source, &lines, &urls) {
+            wording.add(&s.text, terms);
+        }
+        if !html.is_empty() {
+            out.push((node.data.borrow().sourcepos.start.line, (html, wording)));
+        }
+    }
+    Ok(out)
 }
 
 /// 整形を繰り返す上限の回数（[`format_document`]）。今わかっている原稿（定義リスト・数式の直後の文字参照）は
@@ -1077,8 +1436,9 @@ fn format_document_once(
 
     let mut body = String::new();
     format_commonmark(root, &options, &mut body)?;
-    let body = restore_setoka_syntax(body);
-    let body = body.trim_end();
+    let body = restore_setoka_syntax(body, opts);
+    // 全角空白だけの段落は表示される行なので、末尾にあっても落とさない
+    let body = body.trim_ascii_end();
 
     let rest = match (&fm_raw, body.is_empty()) {
         (Some(_), true) => "\n".to_string(),
@@ -1417,6 +1777,42 @@ mod tests {
         assert_eq!(refs[2].span.start_line, 5);
     }
 
+    fn formatted(source: &str, opts: &MarkdownOptions) -> String {
+        match format_document(source, opts, &BTreeMap::new()).unwrap() {
+            Formatted::Done(doc) => doc.rest,
+            _ => panic!("整形できない:\n{source}"),
+        }
+    }
+
+    /// 警告の行は、原因のあるブロック（PR #163 のレビュー指摘）
+    #[test]
+    fn 整形を見送る行は原因のブロックを指す() {
+        let line = |source: &str| match format_document(
+            source,
+            &MarkdownOptions::default(),
+            &BTreeMap::new(),
+        ) {
+            Ok(Formatted::Changed { line }) => line,
+            _ => panic!("見送らない:\n{source}"),
+        };
+        for cause in [
+            "&#xFF21;",
+            "A&#xFF65;B",
+            "*注意***重要**の",
+            "- a\n- &#xFF21;",
+            "[^1]: &#xFF21;",
+            "[^1]: *注意***重要**の",
+        ] {
+            assert_eq!(line(&format!("# 題\n\n{cause}\n")), 3, "{cause}");
+            for before in ["Ａ\n", "* a\n+ b\n"] {
+                let source = format!("---\ntitle: t\n---\n\n{before}\n{cause}\n\n最終段落。\n");
+                assert_eq!(line(&source), 6 + before.lines().count(), "{source}");
+            }
+        }
+        // 表は、列の数を超えた行
+        assert_eq!(line("| a | b |\n|---|---|\n| 1 | 2 |\n| 1 | 2 | 3 |\n"), 4);
+    }
+
     /// フェンス情報文字列の表示メタ（title / 行ハイライト / 行番号）は
     /// fmt の正規化で逐語温存され、冪等であること（Phase 39 の不変条件）
     #[test]
@@ -1424,12 +1820,12 @@ mod tests {
         let source = "# 見出し\n\n```rust title=\"src/main.rs\" {2,4-6} showLineNumbers\nfn main() {}\n```\n";
         let opts = MarkdownOptions::default();
         // frontmatter の無い原稿なので、整形結果は `rest` だけ
-        let once = format_document(source, &opts).unwrap().unwrap().rest;
+        let once = formatted(source, &opts);
         assert!(
             once.contains("```rust title=\"src/main.rs\" {2,4-6} showLineNumbers\n"),
             "情報文字列が逐語温存される:\n{once}"
         );
-        let twice = format_document(&once, &opts).unwrap().unwrap().rest;
+        let twice = formatted(&once, &opts);
         assert_eq!(once, twice, "冪等");
     }
 }

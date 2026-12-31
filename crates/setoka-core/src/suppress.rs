@@ -288,11 +288,6 @@ struct PageComments {
 /// 飛ばす = 修正中でも照合が暴れない）
 fn collect_page_comments(source: &str, opts: &MarkdownOptions) -> PageComments {
     let comments = markdown::extract_suppress_comments(source, opts);
-    let comment_lines: BTreeSet<usize> = comments
-        .iter()
-        .flat_map(|c| c.span.start_line..=c.span.end_line)
-        .collect();
-    let lines: Vec<&str> = source.lines().collect();
     let mut out = PageComments {
         line: Vec::new(),
         broken: Vec::new(),
@@ -306,12 +301,9 @@ fn collect_page_comments(source: &str, opts: &MarkdownOptions) -> PageComments {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect();
-                let target_line = (c.span.end_line + 1..=lines.len()).find(|&n| {
-                    !comment_lines.contains(&n) && !suppress_comment::is_content_blank(lines[n - 1])
-                });
                 out.line.push(LineSuppression {
                     rules,
-                    target_line,
+                    target_line: c.target_line,
                     span: c.span,
                 });
             }

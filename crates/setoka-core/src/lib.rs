@@ -608,6 +608,8 @@ pub fn normalize_markdown(page: &Page, opts: &MarkdownOptions) -> Result<String,
 ///   （= 整形スキップ。fmt は書き込まず、check も差分として扱わない）
 /// - 整形を繰り返しても結果が変わり続けるページ（`markdown::format_document` の上限。情報文字列の
 ///   `&amp;amp;` のように文字参照が重なっている等）も、警告を出して原文のまま返す
+/// - 整形すると表示が変わるページ（comrak の整形が強調や URL を壊す）も、警告を出して原文のまま返す
+///   （`lint` の用語辞書は、表記ゆれの検査の結果が変わらないかを確かめるのに使う）
 /// - frontmatter のつもりの記述が読まれていないページ（閉じ忘れ等）も原文のまま返す。
 ///   整形すると先頭の `---` が区切り線の `-----` に変わり、frontmatter だった痕跡が
 ///   消える。直し方は lint の `frontmatter-unrecognized` が知らせる
@@ -615,7 +617,11 @@ pub fn normalize_markdown(page: &Page, opts: &MarkdownOptions) -> Result<String,
 ///   原稿の改行コードへ戻す。改行コードだけの違いを整形差分にするかは呼び出し側が
 ///   [`same_ignoring_line_endings`] で決める
 /// - frontmatter は改行コードも原稿のまま（LF と CRLF が混ざっていてもそろえない）
-pub fn format_document(page: &Page, opts: &MarkdownOptions) -> Result<String, CoreError> {
+pub fn format_document(
+    page: &Page,
+    opts: &MarkdownOptions,
+    lint: &LintOptions,
+) -> Result<String, CoreError> {
     let line_ending = LineEnding::of(&page.source);
     let source = to_lf(&page.source);
     if frontmatter::detect_unrecognized(&source, || {
@@ -625,18 +631,27 @@ pub fn format_document(page: &Page, opts: &MarkdownOptions) -> Result<String, Co
     {
         return Ok(page.source.to_string());
     }
-    match markdown::catch_formatter_panic(|| markdown::format_document(&source, opts)) {
-        Some(Ok(Some(doc))) => {
+    match markdown::catch_formatter_panic(|| markdown::format_document(&source, opts, &lint.terms))
+    {
+        Some(Ok(markdown::Formatted::Done(doc))) => {
             let rest = line_ending.apply(&doc.rest);
             Ok(match doc.frontmatter {
                 Some(lf_raw) => format!("{}{rest}", original_of_lf(&page.source, &lf_raw)),
                 None => rest,
             })
         }
-        Some(Ok(None)) => {
+        Some(Ok(markdown::Formatted::Unstable)) => {
             tracing::warn!(
                 page = %page.rel.display(),
                 "comrak の整形を繰り返しても結果が変わり続けるため、このページの整形をスキップします（情報文字列の `&amp;amp;` のように文字参照が重なっている箇所など）"
+            );
+            Ok(page.source.to_string())
+        }
+        Some(Ok(markdown::Formatted::Changed { line })) => {
+            tracing::warn!(
+                page = %page.rel.display(),
+                line,
+                "整形すると表示・文章・lint の結果のどれかが変わるため、このページの整形をスキップします（この行か、この行から始まるブロックを書き直すと整形できます。例はドキュメントの「品質チェック」）"
             );
             Ok(page.source.to_string())
         }

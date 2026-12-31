@@ -1229,8 +1229,12 @@ mod tests {
     fn 区切り線で始まる文書は誤検出せず_fmt_も整形する() {
         let source = "---\n\n# Introduction\n\n本文です。\n";
         assert!(unrecognized(source).is_empty());
-        let formatted =
-            crate::format_document(&page_from(source), &MarkdownOptions::default()).unwrap();
+        let formatted = crate::format_document(
+            &page_from(source),
+            &MarkdownOptions::default(),
+            &crate::LintOptions::default(),
+        )
+        .unwrap();
         assert_ne!(formatted, source, "通常の文書は整形される");
         assert!(formatted.starts_with("-----"), "{formatted:?}");
     }
@@ -1253,7 +1257,12 @@ mod tests {
                     "Quoted"
                 }
             );
-            let formatted = crate::format_document(&page, &MarkdownOptions::default()).unwrap();
+            let formatted = crate::format_document(
+                &page,
+                &MarkdownOptions::default(),
+                &crate::LintOptions::default(),
+            )
+            .unwrap();
             assert!(
                 formatted.contains("- 項目"),
                 "本文が整形されない: {formatted:?}"
@@ -1266,8 +1275,12 @@ mod tests {
     #[test]
     fn 閉じ忘れのページは_fmt_が書き換えない() {
         let source = "---\ntitle: 閉じ忘れ\norder: 5\n\n本文\n";
-        let formatted =
-            crate::format_document(&page_from(source), &MarkdownOptions::default()).unwrap();
+        let formatted = crate::format_document(
+            &page_from(source),
+            &MarkdownOptions::default(),
+            &crate::LintOptions::default(),
+        )
+        .unwrap();
         assert_eq!(formatted, source);
     }
 

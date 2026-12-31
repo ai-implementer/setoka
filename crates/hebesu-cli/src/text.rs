@@ -231,12 +231,21 @@ fn text_range(text: &str, pos: &Sourcepos, source: &str, lines: &[usize]) -> Opt
     }
 }
 
-/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）の文言か。文言が URL そのものなので検査しない
+/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）か、URL そのもの（`http://` か `mailto:` を除いたものも）を
+/// 文言にしたリンクの文言か。検査しない
 fn in_autolink<'a>(node: &'a AstNode<'a>, source: &str, lines: &[usize]) -> bool {
     node.ancestors().skip(1).any(|link| {
         let data = link.data.borrow();
-        matches!(data.value, NodeValue::Link(_))
-            && byte_range(&data.sourcepos, lines)
+        let NodeValue::Link(to) = &data.value else {
+            return false;
+        };
+        // 整形は `www.e.com` を `[www.e.com](http://www.e.com)` に、`[a@e.com](mailto:a@e.com)` を `<a@e.com>` に変える
+        let label = heading_text(link);
+        ["http://", "mailto:"]
+            .iter()
+            .any(|scheme| to.url.strip_prefix(scheme) == Some(&label))
+            || to.url == label && label.contains(':')
+            || byte_range(&data.sourcepos, lines)
                 .and_then(|r| source.get(r))
                 .is_none_or(|raw| !raw.starts_with('['))
     })

@@ -22,3 +22,7 @@ file:///tmp/~~old/資料Ａ.pdf と file:///tmp/~~archive~~/資料Ａ.pdf と s3
 **対象**s3://b/**/Ａ と**対象**s3://b/**-Ａ の Ｂ
 
 **s3://b/**のＢ
+
+[www.e.com/ＡＢＣ](http://www.e.com/ＡＢＣ) も、整形した後の裸の URL なので同じ。[www.e.com/ＡＢＣ](http://e.com/) は直す。
+
+[tel:０９０](tel:０９０) も同じ。[ＡＢＣ.md](ＡＢＣ.md) は直す。

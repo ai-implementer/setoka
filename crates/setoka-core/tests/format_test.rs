@@ -16,7 +16,12 @@ fn page_from(source: &str) -> Page {
 }
 
 fn format_str(source: &str) -> String {
-    format_document(&page_from(source), &MarkdownOptions::default()).unwrap()
+    format_document(
+        &page_from(source),
+        &MarkdownOptions::default(),
+        &setoka_core::LintOptions::default(),
+    )
+    .unwrap()
 }
 
 const SAMPLE: &str = r#"---
@@ -245,7 +250,12 @@ fn math_無効なら_dollar_はテキストのまま() {
         math: false,
         ..MarkdownOptions::default()
     };
-    let out = format_document(&page_from("# t\n\n式 $x^2$ と $5 の話。\n"), &opts).unwrap();
+    let out = format_document(
+        &page_from("# t\n\n式 $x^2$ と $5 の話。\n"),
+        &opts,
+        &setoka_core::LintOptions::default(),
+    )
+    .unwrap();
     assert!(out.contains("式 $x^2$ と $5 の話。"), "out:\n{out}");
 }
 
@@ -473,4 +483,250 @@ fn 改行コードは最初の改行で決める() {
     assert_eq!(LineEnding::of("a\nb\r\n"), LineEnding::Lf);
     assert_eq!(LineEnding::of("改行なし"), LineEnding::Lf);
     assert_eq!(LineEnding::Crlf.apply("a\nb\n"), "a\r\nb\r\n");
+}
+
+/// comrak の整形が表示を変える原稿は、整形せずに原稿のまま返す（v0.24 Phase 120。`format_corpus` で見つけた例）
+#[test]
+fn 整形すると表示が変わる原稿は原稿のまま返す() {
+    for body in [
+        "A *注意***重要**の手順です。",
+        "B _*重要*な点_ です。",
+        "C ***重要*な点*です。",
+        "E [https://example.com/a を見る",
+        "F 詳細はhttps://example.com/?a=1&lt;b を見る。",
+        "H 式 $x$&#50; です。",
+        "K word**~、**です。",
+    ] {
+        // 整形できる所（`*` の箇条書き）が同じページにあっても、ページごと整形しない
+        let src = format!("# t\n\n* 項目\n\n{body}\n");
+        assert_eq!(format_str(&src), src);
+    }
+}
+
+/// 末尾の空白を落とすとき、全角空白だけの段落まで落としていた（v0.24 Phase 120）
+#[test]
+fn 末尾の全角空白だけの段落を残す() {
+    let src = "# t\n\n本文\n\n\u{3000}\n";
+    assert_eq!(format_str(src), src);
+}
+
+/// 抑制コメントの後ろの空行を落とすと、項目の段落（`<p>`）が無くなる（v0.24 Phase 120）
+#[test]
+fn リストの中の抑制コメントは後ろの空行を保つ() {
+    let src = "# t\n\n* <!-- setoka-lint-disable-next-line term-variant -->\n\n  サーバの説明。\n";
+    let out = format_str(src);
+    assert!(
+        out.contains("term-variant -->\n  \n  サーバの説明。") && out.contains("\n- "),
+        "out:\n{out}"
+    );
+    assert_eq!(format_str(&out), out, "冪等でない:\n{out}");
+}
+
+/// 整形で抑制コメントの対象が変わらない（v0.24 Phase 120。別のエージェントの確認で見つけた例）
+#[test]
+fn 抑制コメントの対象は整形で変わらない() {
+    let x = "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->";
+    let suppressed = |source: &str| {
+        let (opts, lint) = (
+            MarkdownOptions::default(),
+            setoka_core::LintOptions::default(),
+        );
+        let page = page_from(source);
+        let diags = setoka_core::lint_page(&page, &opts, &lint).unwrap();
+        let out = setoka_core::apply_suppressions(diags, std::slice::from_ref(&page), &opts, &lint);
+        (out.suppressed, out.diags.len())
+    };
+    for body in [
+        format!("本文[^1]\n\n{x}\n[^1]: 単位は ＫＢ です。\n"),
+        format!("- a\n  {x}\n\n* ＡＢＣ\n"),
+        format!("{x}\n[^1] ＡＢＣ は [注]:\nＸＹＺ\n\n[^1]: x\n"),
+        format!("{x}\n[r]: a.md\nＡＢＣ です。\n"),
+        format!("{x}\n-\n  ＡＢＣ\n"),
+    ] {
+        let src = format!("# t\n\n{body}");
+        assert_eq!(suppressed(&format_str(&src)), suppressed(&src), "{src}");
+    }
+}
+
+/// 抑制コメントの対象に飛ばす行は、構文木で見分ける（PR #163 のレビュー指摘）
+#[test]
+fn 脚注や区切りに見えるだけの行は抑制の対象になる() {
+    let lint = setoka_core::LintOptions::default();
+    let x = "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->";
+    let left = |source: &str, opts: &MarkdownOptions| -> Vec<usize> {
+        let page = page_from(source);
+        let diags = setoka_core::lint_page(&page, opts, &lint).unwrap();
+        setoka_core::apply_suppressions(diags, std::slice::from_ref(&page), opts, &lint)
+            .diags
+            .iter()
+            .filter(|d| d.rule.id == "fullwidth-alphanumeric")
+            .filter_map(|d| d.span.map(|s| s.start_line))
+            .collect()
+    };
+    let no_gfm = MarkdownOptions {
+        gfm: false,
+        ..MarkdownOptions::default()
+    };
+    assert_eq!(
+        left(&format!("{x}\n[^Ａ]:\n\nＢは次段落です。\n"), &no_gfm),
+        [4]
+    );
+    for code in ["[^1]:", "<!-- end list -->"] {
+        let src = format!("{x}\n\n    {code}\n\nＢは次段落です。\n");
+        assert_eq!(left(&src, &MarkdownOptions::default()), [5], "{src}");
+    }
+}
+
+/// 参照されていない脚注は表示されないが、整形は中身を書き直す（PR #163 のレビュー指摘）
+#[test]
+fn 参照されていない脚注の中も確かめる() {
+    for note in [
+        "[^1]:\n    | 式 | 説明 |\n    |---|---|\n    | a|b | 論理和 |\n",
+        "[^1]: *注意***重要**の手順\n",
+        "> [^1]: *注意***重要**の手順\n",
+        "[^1]: &#xFF21; です。\n",
+    ] {
+        let src = format!("# 題\n\n* 項目\n\n{note}");
+        assert_eq!(format_str(&src), src);
+    }
+}
+
+/// 文字参照が文字に戻ると、表記ゆれの検査の対象になる（PR #163 のレビュー指摘）
+#[test]
+fn 表記ゆれの検査の対象が変わる文字参照は整形しない() {
+    for text in [
+        "&#xFF21; です。",
+        "&#xFF76;ナ",
+        "サ&#12540;バー",
+        "A&#xFF61;B",
+        "A&#xFF62;B",
+        "A&#xFF63;B",
+        "A&#xFF64;B",
+        "A&#xFF65;B",
+    ] {
+        let src = format!("# 題\n\n* 項目\n\n{text}\n");
+        assert_eq!(format_str(&src), src);
+    }
+    for text in [
+        "&#50;月",
+        "C&#43;&#43;",
+        "&copy; 2026",
+        "A&mdash;B",
+        "caf&eacute;",
+        "&lt;b&gt; &amp; c",
+        "www.example.com/ＡＢＣ",
+        "[a@example.com](mailto:a@example.com)",
+        "[tel:０９０](tel:０９０)",
+    ] {
+        let out = format_str(&format!("# 題\n\n* 項目\n\n{text}\n"));
+        assert!(out.contains("- 項目"), "{text}");
+    }
+}
+
+#[test]
+fn 列の数を超えたセルがある表は整形しない() {
+    let head = "| 式 | 説明 |\n|---|---|\n";
+    let src = format!("# t\n\n{head}| a|b | 論理和 |\n");
+    assert_eq!(format_str(&src), src);
+    // 足りないセル・空のセル・エスケープした `|` は整形する
+    for row in [
+        "| a |",
+        "| a | |",
+        "| a | b",
+        "a | b",
+        "| a\\|b | c |",
+        "| a | b | |",
+    ] {
+        let src = format!("# t\n\n{head}{row}\n");
+        assert!(format_str(&src).contains("| --- | --- |"), "{row}");
+    }
+}
+
+#[test]
+fn 空のチェック項目の後ろに文が続いても整形する() {
+    let src = "# t\n\n* [ ]\n* [x]\n\n本文\n";
+    let out = format_str(src);
+    assert_eq!(out, "# t\n\n- [ ] \n- [x] \n\n本文\n");
+    assert_eq!(format_str(&out), out);
+    for (body, want) in [
+        ("* [X]\n\n2026年の話\n", "- [X] \n\n2026年の話\n"),
+        ("* [ ]\n\n1.5 倍\n", "- [ ] \n\n1.5 倍\n"),
+        ("* [ ]\n\n\u{3000}本文\n", "- [ ] \n\n\u{3000}本文\n"),
+        ("> * [ ]\n>\n> 本文\n", "> - [ ] \n>\n> 本文\n"),
+        (
+            "> [!NOTE]\n> * [ ]\n>\n> 本文\n",
+            "> [!NOTE]\n> - [ ] \n>\n> 本文\n",
+        ),
+        ("* a\n  * [ ]\n\n本文\n", "- a\n  - [ ] \n\n本文\n"),
+        ("1. [ ]\n2. b\n", "1. [ ] \n2. b\n"),
+    ] {
+        let out = format_str(body);
+        assert_eq!(out, want);
+        assert_eq!(format_str(&out), out);
+    }
+    // 整形した後のリストの区切りの後ろでも、抑制が続く
+    let x = "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->";
+    let out = format_str(&format!("* a\n  {x}\n\n+ ＡＢＣ\n"));
+    assert_eq!(
+        out,
+        format!("- a\n  {x}\n\n<!-- end list -->\n\n- ＡＢＣ\n")
+    );
+}
+
+#[test]
+fn コードブロックの中は記法の復元をしない() {
+    let code = "```markdown\n<!-- setoka-lint-disable-next-line term-variant -->\n\n本文\n\n> [!NOTE] - 題\n\n図: x {\\#fig:x}\n```\n";
+    assert_eq!(
+        format_str(&format!("# t\n\n1) a\n\n文\n\n* * *\n\n{code}")),
+        format!("# t\n\n1) a\n\n文\n\n-----\n\n{code}")
+    );
+}
+
+#[test]
+fn 定義リストの説明の外の段落が変わる原稿は整形しない() {
+    let src = "- 本文\n      <div>\n  \n  用語\n  : 説明\n";
+    assert_eq!(format_str(src), src);
+}
+
+/// 用語辞書の検査の結果も変えない。記号入りの語でも、辞書に無ければ整形する（PR #163 のレビュー指摘）
+#[test]
+fn 用語辞書の検査の結果が変わる文字参照は整形しない() {
+    let lint = setoka_core::LintOptions {
+        terms: [("Cpp".to_string(), vec!["C++".to_string()])].into(),
+        ..Default::default()
+    };
+    let format =
+        |src: &str| format_document(&page_from(src), &MarkdownOptions::default(), &lint).unwrap();
+    let src = "* C&#43;&#43;\n";
+    assert_eq!(format(src), src);
+    assert_eq!(format("* C&#43;\n"), "- C+\n");
+}
+
+/// 警告の数と表記が同じでも、抑制する行や置き換えの候補が変わるなら整形しない（PR #163 のレビュー指摘）
+#[test]
+fn 警告の行や候補が変わる文字参照は整形しない() {
+    let term = |to: &str, from: &str| (to.to_string(), vec![from.to_string()]);
+    let lint = setoka_core::LintOptions {
+        terms: [
+            term("Node.js", "Node"),
+            term("GitHub", "Hub"),
+            term("HubSpot", "Hub"),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let x = "<!-- setoka-lint-disable-next-line term-variant -->";
+    for body in [
+        format!("{x}\nNode&#46;js\n&#78;ode\n"),
+        format!("{x}\nNode&#46;js です\n\n> &#78;ode\n"),
+        "GitHub&#83;pot &#72;ubSpot\n".to_string(),
+    ] {
+        let src = format!("# 題\n\n* 項目\n\n{body}");
+        let out = format_document(&page_from(&src), &MarkdownOptions::default(), &lint).unwrap();
+        assert_eq!(out, src);
+    }
+    // 変わらなければ整形する
+    let src = format!("# 題\n\n* 項目\n\n{x}\nNode &copy;\n");
+    let out = format_document(&page_from(&src), &MarkdownOptions::default(), &lint).unwrap();
+    assert!(out.contains("- 項目"), "{out}");
 }

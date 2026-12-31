@@ -65,10 +65,13 @@ pub(crate) fn is_suppress_comment_line(line: &str) -> bool {
             .is_some_and(|inner| inner.trim_start().starts_with(DIRECTIVE_PREFIX))
 }
 
-/// 「内容として空の行」判定（空白のみ・blockquote の `>` マーカーのみの行）。
+/// 「内容として空の行」判定（空白のみ・blockquote の `>` マーカーのみの行）。全角空白や U+00A0 だけの行は、
+/// CommonMark と同じく内容のある行とする（整形の前後で抑制の対象がずれないように。v0.24 Phase 120）
 /// 照合の「空行を飛ばした次の内容行」と fmt 復元の空行判定が共有する
 pub(crate) fn is_content_blank(line: &str) -> bool {
-    line.trim_start_matches(['>', ' ', '\t']).trim().is_empty()
+    line.trim_start_matches(['>', ' ', '\t'])
+        .trim_ascii()
+        .is_empty()
 }
 
 #[cfg(test)]
@@ -156,5 +159,6 @@ mod tests {
         assert!(is_content_blank(">"));
         assert!(is_content_blank("> "));
         assert!(!is_content_blank("> 本文"));
+        assert!(!is_content_blank("\u{3000}"));
     }
 }
