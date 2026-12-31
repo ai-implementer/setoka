@@ -1184,4 +1184,36 @@ mod tests {
             crate::format_document(&page_from(source), &MarkdownOptions::default()).unwrap();
         assert_eq!(formatted, source);
     }
+
+    /// エスケープ・文字参照の後ろでも、位置と自動修正が原文の文字を指す（v0.24 Phase 119。以前は戻した文字列で
+    /// 数えていたので、`&lt; 重要なＡＢＣ` が `&lt; 重要CＣ` になっていた）
+    #[test]
+    fn エスケープと文字参照の後ろのゆれも正しく直す() {
+        for prefix in [
+            "",
+            "\\*",
+            "\\*\\*",
+            "\\*\\*\\*\\*",
+            "&lt;",
+            "&amp;",
+            "&lt;\\*",
+            "\\*&copy;あ&lt;",
+        ] {
+            for (before, after) in [("ＡＢＣ", "ABC"), ("ｻｰﾊﾞ", "サーバ")] {
+                let source = format!("# 題\n\n{prefix} 重要な{before}です。\n");
+                let diags = lint(&source);
+                assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+                let (fixed, n) = super::apply_fixes(&source, &diags);
+                assert_eq!(n, 1, "{source}");
+                assert_eq!(fixed, source.replace(before, after));
+            }
+        }
+    }
+
+    /// URL をそのまま文言にしたリンクは検査しない（直すとリンク先が変わる）
+    #[test]
+    fn 裸の_url_の中は検査しない() {
+        assert!(lint("# 題\n\n<https://example.com/ｻｰﾊﾞ>\n").is_empty());
+        assert_eq!(lint("# 題\n\n[ｻｰﾊﾞ](https://example.com/)\n").len(), 1);
+    }
 }

@@ -22,6 +22,9 @@
 開発は setoka の monorepo で行っている（setoka の `setoka lint` の表記ゆれのルールがこれを使う）が、`setoka-*` には
 依存しない独立のライブラリ。
 
+コマンドとして使うなら [hebesu-cli](https://crates.io/crates/hebesu-cli)（`cargo install hebesu-cli`。Markdown を読み、
+自動修正もできる）。
+
 ## インストール
 
 ```bash

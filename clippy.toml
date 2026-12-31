@@ -3,8 +3,8 @@
 # 書くときは次の口を通す:
 #   - 出力先（dist・.setoka）: setoka_core::output の再エクスポート（実体は crate kunenbo。
 #     相対パスの字句検証と経路のシンボリックリンクの検査を内包する）
-#   - 原稿（fmt・lint --fix）: setoka-cli の commands::rewrite_source
-# 許しているのは crate kunenbo（crate 全体）・rewrite_source と一時ファイルの作成・setoka new の雛形の書き出し・
+#   - 原稿（fmt・lint --fix）: setoka-cli の commands::rewrite_source（実体は kunenbo の rewrite_file）
+# 許しているのは crate kunenbo（crate 全体）・setoka new の雛形の書き出し・
 # テストのコードだけ（各 crate のルートの cfg_attr(test, …) と結合テストのファイルの先頭）。mikan は当面
 # crates/mikan/clippy.toml でこの設定を外している（次に検索 wasm を作り直すときに消す）。
 # allow-invalid = true は、OS や依存によってはそのパスが無い項目（Windows に無い std::os::unix・tokio に依存しない

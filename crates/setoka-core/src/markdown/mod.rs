@@ -522,21 +522,64 @@ pub(crate) fn extract_link_refs(source: &str, opts: &MarkdownOptions) -> Vec<Lin
 
 /// 本文のテキストノードを span 付きで列挙する（用語 lint 用）。
 /// コードブロック・インラインコード・HTML・数式・リンク URL は Text ノードに
-/// ならないため対象外になる（見出し・リンクラベル・強調中のテキストは含む）
+/// ならないため対象外になる（見出し・リンクラベル・強調中のテキストは含む）。URL をそのまま文言にした
+/// リンク（`<https://…>` と裸の URL）も除く。
+///
+/// 返す文字列は**原文のまま**（エスケープや文字参照を戻さない）。戻した文字列で検査すると、その後ろの位置が
+/// 原文とずれ、`lint --fix` が別の文字を書き換える（`&lt; 重要なＡＢＣ` が `&lt; 重要CＣ` になっていた。
+/// v0.24 Phase 119）。hebesu-cli の `text.rs` と同じ規則にする
 pub(crate) fn extract_text_spans(
     source: &str,
     opts: &MarkdownOptions,
 ) -> Vec<(String, SourceSpan)> {
     let arena = Arena::new();
     let root = parse_document(&arena, source, &comrak_options(opts));
-    let mut out = Vec::new();
-    for node in root.descendants() {
-        let data = node.data.borrow();
-        if let NodeValue::Text(text) = &data.value {
-            out.push((text.to_string(), span_of(&data.sourcepos)));
+    // 行の先頭のバイト位置（comrak と同じく LF・CRLF・CR を行の終わりとする）
+    let bytes = source.as_bytes();
+    let mut lines = vec![0usize];
+    lines.extend((0..bytes.len()).filter_map(|i| {
+        let ends = bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
+        ends.then_some(i + 1)
+    }));
+    root.descendants()
+        .filter_map(|node| raw_text(node, source, &lines))
+        .collect()
+}
+
+/// テキストノードの原文と位置（[`extract_text_spans`]）
+fn raw_text<'a>(
+    node: &'a AstNode<'a>,
+    source: &str,
+    lines: &[usize],
+) -> Option<(String, SourceSpan)> {
+    let data = node.data.borrow();
+    let NodeValue::Text(text) = &data.value else {
+        return None;
+    };
+    if let Some(parent) = node.parent()
+        && let NodeValue::Link(link) = &parent.data.borrow().value
+        && link.url.ends_with(text.as_ref())
+        && (text.contains("://") || text.starts_with("www.") || text.contains('@'))
+    {
+        return None;
+    }
+    let mut span = span_of(&data.sourcepos);
+    let line = *lines.get(span.start_line.checked_sub(1)?)?;
+    let start = line + span.start_col.checked_sub(1)?;
+    let end = lines.get(span.end_line.checked_sub(1)?)? + span.end_col;
+    match source.get(start..end) {
+        Some(raw) if raw == text.as_ref() || raw.contains(['\\', '&']) => {
+            Some((raw.to_string(), span))
+        }
+        // comrak の位置が原文とずれている。その行の中で探し、見つからなければ検査しない
+        // （違う場所を報告・修正するより、見逃すほうがよい）
+        _ => {
+            let at = source[line..].split('\n').next()?.find(text.as_ref())?;
+            span.start_col = at + 1;
+            span.end_col = at + text.len();
+            Some((text.to_string(), span))
         }
     }
-    out
 }
 
 /// 抑制コメント 1 件（分類とソース上の位置）

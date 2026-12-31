@@ -193,6 +193,11 @@ katakana-choon = false
 `content` 配下のディレクトリの深さを制限できます（直下 = 0）。サイトの
 構成が意図せず深くなるのを防ぎます。
 
+> [!TIP]
+> setoka のプロジェクトではない原稿やテキストの表記ゆれは、単独のコマンド
+> [hebesu](https://crates.io/crates/hebesu-cli)（`cargo install hebesu-cli`）で検査・自動修正できます。
+> 規則は `setoka lint` と同じです。
+
 ## setoka check — 統合チェック
 
 ```bash

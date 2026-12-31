@@ -95,7 +95,7 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 | --- | --- | --- |
 | 計画の PR で内容を確かめる | — | 計画の PR のレビュー |
 | 各 Phase の判断点を決める | 116〜121 | 着手時 |
-| publish（tankan 0.2.4・amanatsu 0.3.0・hebesu の版・mikan 0.4.1 など） | 117・118・119・121 | それぞれのマージ後 |
+| publish（tankan 0.2.4・amanatsu 0.3.0・kunenbo 0.1.1 → hebesu-cli 0.1.0・mikan 0.4.1 など） | 117・118・119・121 | それぞれのマージ後 |
 
 ### 現状の確認（12-13。main 4b84b1f）
 
@@ -233,11 +233,21 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 
 - 現状: 下の「今後の候補」の「hebesu を単独のコマンドとして出す」。hebesu は依存ゼロのライブラリ
 - やること: 判断点で決めた形の CLI を作る（報告・自動の修正・用語辞書の設定ファイル・終了コード）。README と docs
-- 判断点: crate の分け方（hebesu に依存の無い bin を足して素のテキストだけを読む / 別の crate（例: hebesu-cli）にして comrak で
+- 判断点（12-31 にユーザが確定）: 別の crate（hebesu-cli。コマンドの名前は hebesu）にする / Markdown も読む / 用語辞書は
+  `hebesu.toml`（`setoka.toml` の `[lint.terms]` と同じ書き方）
+- 選ぶ前の案: crate の分け方（hebesu に依存の無い bin を足して素のテキストだけを読む / 別の crate（例: hebesu-cli）にして comrak で
   Markdown を読み、コードブロックと URL を除く）/ 用語辞書の書き方 / 版（hebesu 0.2.0 など）
   - 別の crate にすると、公開する crate の一覧（docs「開発者向け」・CLAUDE.md・publish-crate スキル・ci.yml の package の
     検査。`scripts/docs-gates.sh` が照合する）に足し、comrak の `=1.2.0` の固定も引き継ぐ
-- 非互換と注意: なし（新しいコマンド）
+- 結果
+  - `crates/hebesu-cli`（0.1.0）。報告・`--fix`・`hebesu.toml`（用語辞書と、使わないルール）・終了コード 0 / 1 / 2
+  - `setoka lint` と報告・自動修正の結果が同じことを確かめた（docs の原稿 25 ファイルに逆の辞書を当てて 214 件、エスケープ・表・脚注などを
+    混ぜたランダムな原稿 400 ファイルで 8,203 件）
+  - 原稿の安全な書き換え（setoka-cli の `rewrite_source` の中身）を kunenbo の `rewrite_file` に移し、両方から使う（kunenbo 0.1.1）
+  - setoka と比べていて見つけた不具合も直した: `setoka lint` は、同じ行の前にエスケープ（`\*`）や文字参照（`&lt;`）があると位置が
+    ずれ、`--fix` が効かないか、別の文字を書き換えていた（`&lt; 重要なＡＢＣ` が `&lt; 重要CＣ` になる。v0.23.0 にもある）。
+    URL をそのまま文言にしたリンクの中も検査しないようにした
+- 非互換と注意: `setoka lint` の位置の修正と、裸の URL の中を検査しないこと（コマンドは新しい）
 - 工数: 中
 
 ### 120 検証の小さい穴 ⬜

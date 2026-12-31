@@ -14,6 +14,8 @@
 //!   書いてから置き換える
 //! - **作成と削除**（[`create_dir_all_under`]・[`remove_dir_all_under`]・[`remove_file_under`]）— 同じ検査を
 //!   通してから作る・消す
+//! - **既にあるファイルの書き換え**（[`rewrite_file`]）— 利用者の原稿などを、読み込んだ後に変わっていないことを
+//!   確かめてから、一時ファイル経由で置き換える（整形や自動修正の道具向け）
 //! - **残ったファイルの掃除**（[`remove_orphans`]・[`list_files_under`]）— 前回書いて今回書かなかったファイルを
 //!   消し、空になったディレクトリを剪定する。大文字小文字を区別しない FS で、改名した今回の出力を消さない
 //!
@@ -42,10 +44,12 @@
 
 mod guard;
 mod orphans;
+mod rewrite;
 mod write;
 
 pub use guard::{ensure_no_symlink_under, ensure_symlink_free, resolve_output_rel};
 pub use orphans::{OrphanWarning, is_same_file, list_files_under, remove_orphans};
+pub use rewrite::{RewriteOutcome, rewrite_file};
 pub use write::{
     WriteOutcome, create_dir_all_under, remove_dir_all_under, remove_file_under,
     write_atomic_under, write_if_changed, write_under,
