@@ -13,3 +13,5 @@
 19 fullwidth-alphanumeric B
 22 fullwidth-alphanumeric B
 24 fullwidth-alphanumeric B
+26 fullwidth-alphanumeric ABC
+28 fullwidth-alphanumeric ABC

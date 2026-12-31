@@ -595,8 +595,12 @@ pub(crate) fn extract_link_refs(source: &str, opts: &MarkdownOptions) -> Vec<Lin
 ///
 /// hebesu-cli の `text.rs` と同じ規則にする（`crates/hebesu-cli/tests/markdown/` の例を両方のテストが読む）
 pub(crate) fn extract_text_spans(source: &str, opts: &MarkdownOptions) -> Vec<TextSegment> {
+    text_spans(source, &comrak_options(opts))
+}
+
+fn text_spans(source: &str, options: &Options) -> Vec<TextSegment> {
     let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
+    let root = parse_document(&arena, source, options);
     let lines = line_starts(source);
     let urls = url_ranges(source, &decorated(root, source, &lines));
     let mut out = Vec::new();
@@ -774,12 +778,21 @@ fn text_range(
     }
 }
 
-/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）の文言か。文言が URL そのものなので検査しない
+/// 自動リンク（`<https://…>`・`<tel:…>`・裸の URL）か、URL そのもの（`http://` か `mailto:` を除いたものも）を
+/// 文言にしたリンクの文言か。検査しない
 fn in_autolink<'a>(node: &'a AstNode<'a>, source: &str, lines: &[usize]) -> bool {
     node.ancestors().skip(1).any(|link| {
         let data = link.data.borrow();
-        matches!(data.value, NodeValue::Link(_))
-            && byte_range(&data.sourcepos, lines)
+        let NodeValue::Link(to) = &data.value else {
+            return false;
+        };
+        // 整形は `www.e.com` を `[www.e.com](http://www.e.com)` に、`[a@e.com](mailto:a@e.com)` を `<a@e.com>` に変える
+        let label = collect_text(link);
+        ["http://", "mailto:"]
+            .iter()
+            .any(|scheme| to.url.strip_prefix(scheme) == Some(&label))
+            || to.url == label && label.contains(':')
+            || byte_range(&data.sourcepos, lines)
                 .and_then(|r| source.get(r))
                 .is_none_or(|raw| !raw.starts_with('['))
     })
@@ -967,6 +980,12 @@ pub(crate) struct SuppressComment {
     pub kind: suppress_comment::SuppressCommentKind,
     /// コメント自身の span（invalid / unused の報告位置）
     pub span: SourceSpan,
+    /// 対象の行（1 始まり）= 空行とほかの抑制コメントの行を飛ばした、次の内容行。
+    ///
+    /// 整形が足す行も飛ばす（v0.24 Phase 120）: 脚注の定義の先頭だけの行（`[^1]: 本文` は、整形で本文が次の行に
+    /// 移る）と、記号の違うリストを分ける `<!-- end list -->`。どちらも構文木で見分ける（文字の並びで見分けると、
+    /// 脚注が無効なときの文章やコードブロックの中まで飛ばす。PR #163 のレビュー指摘）
+    pub target_line: Option<usize>,
 }
 
 /// 行単位の抑制コメント（`<!-- setoka-lint-… -->`）を文書順に列挙する（`suppress.rs` 用）。
@@ -987,9 +1006,23 @@ pub(crate) fn extract_suppress_comments(
     let arena = Arena::new();
     let root = parse_document(&arena, source, &comrak_options(opts));
     let mut out = Vec::new();
+    // 対象にしない行
+    let mut skipped = BTreeSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
         match &data.value {
+            NodeValue::FootnoteDefinition(_) => {
+                let head = data.sourcepos.start.line;
+                if node
+                    .first_child()
+                    .is_some_and(|body| body.data.borrow().sourcepos.start.line > head)
+                {
+                    skipped.insert(head);
+                }
+            }
+            NodeValue::HtmlBlock(nhb) if nhb.literal.trim_ascii() == "<!-- end list -->" => {
+                skipped.insert(data.sourcepos.start.line);
+            }
             NodeValue::HtmlBlock(nhb) => {
                 let first_line = nhb.literal.lines().next().unwrap_or("");
                 let Some(kind) = suppress_comment::classify_comment_line(first_line) else {
@@ -1001,7 +1034,11 @@ pub(crate) fn extract_suppress_comments(
                     span.end_line = span.start_line;
                     span.end_col = (span.start_col + first_line.chars().count()).max(1);
                 }
-                out.push(SuppressComment { kind, span });
+                out.push(SuppressComment {
+                    kind,
+                    span,
+                    target_line: None,
+                });
             }
             // 段落中のインラインコメント: `setoka-lint-` 接頭なら「単独行でない」誤用
             NodeValue::HtmlInline(literal)
@@ -1010,10 +1047,19 @@ pub(crate) fn extract_suppress_comments(
                 out.push(SuppressComment {
                     kind: SuppressCommentKind::NotStandalone,
                     span: span_of(&data.sourcepos),
+                    target_line: None,
                 });
             }
             _ => {}
         }
+    }
+    for c in &out {
+        skipped.extend(c.span.start_line..=c.span.end_line);
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    for c in &mut out {
+        c.target_line = (c.span.end_line + 1..=lines.len())
+            .find(|n| !skipped.contains(n) && !suppress_comment::is_content_blank(lines[n - 1]));
     }
     out
 }
@@ -1137,6 +1183,9 @@ fn first_loss(
     if let Some(line) = first_extra_cell(before, opts) {
         return Ok(Some(line));
     }
+    if let Some(line) = first_newly_checked(before, after, opts) {
+        return Ok(Some(line));
+    }
     if !before.contains("setoka-lint-") {
         return Ok(None);
     }
@@ -1148,11 +1197,40 @@ fn first_loss(
         .map(|(_, (line, _))| line))
 }
 
+/// 表記ゆれの検査の対象になる文字が変わる、最初の行。整形は文字参照を文字に戻すので、検査しなかった `&#xFF21;` が
+/// `Ａ` になり、整形した後に新しい警告が出る（PR #163 のレビュー指摘）。
+///
+/// 見るのは文字と数字だけ（`&copy;` や `&mdash;` のような記号と、`caf&eacute;` のようなラテン文字は、戻しても
+/// 警告にならないので整形する）
+fn first_newly_checked(before: &str, after: &str, opts: &MarkdownOptions) -> Option<usize> {
+    // 参照されていない脚注は今は検査しないが、参照を足せば検査する
+    let options = comrak_options_keep_footnotes(opts);
+    let checked = |source: &str| -> Vec<(char, usize)> {
+        text_spans(source, &options)
+            .iter()
+            .flat_map(|s| s.text.chars().map(|c| (c, s.span.start_line)))
+            .filter(|(c, _)| c.is_alphanumeric() && !('\u{aa}'..='\u{24f}').contains(c))
+            .collect()
+    };
+    let (before, after) = (checked(before), checked(after));
+    let same = before
+        .iter()
+        .zip(&after)
+        .take_while(|(a, b)| a.0 == b.0)
+        .count();
+    (same < before.len().max(after.len())).then(|| {
+        before
+            .get(same)
+            .or(before.last())
+            .map_or(1, |&(_, line)| line)
+    })
+}
+
 /// 列の数を超えたセルのある、最初の表の行。表示されないので HTML では分からないが、整形すると原稿から消える
 /// （`| a|b | 説明 |` のように `|` のエスケープを忘れると起きる）
 fn first_extra_cell(source: &str, opts: &MarkdownOptions) -> Option<usize> {
     let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
+    let root = parse_document(&arena, source, &comrak_options_keep_footnotes(opts));
     let lines = line_starts(source);
     root.descendants()
         .filter(|n| matches!(n.data.borrow().value, NodeValue::TableRow(_)))
@@ -1167,11 +1245,6 @@ fn first_extra_cell(source: &str, opts: &MarkdownOptions) -> Option<usize> {
 /// 抑制コメントごとの、コメントの行と、対象の行の文章
 fn suppressed_texts(source: &str, opts: &MarkdownOptions) -> Vec<(usize, String)> {
     let comments = extract_suppress_comments(source, opts);
-    let comment_lines: BTreeSet<usize> = comments
-        .iter()
-        .flat_map(|c| c.span.start_line..=c.span.end_line)
-        .collect();
-    let lines: Vec<&str> = source.lines().collect();
     let arena = Arena::new();
     let root = parse_document(&arena, source, &comrak_options(opts));
     let mut texts: BTreeMap<usize, String> = BTreeMap::new();
@@ -1192,8 +1265,7 @@ fn suppressed_texts(source: &str, opts: &MarkdownOptions) -> Vec<(usize, String)
     comments
         .iter()
         .map(|c| {
-            let target = suppress_comment::target_line(&lines, &comment_lines, c.span.end_line);
-            let text = target.and_then(|n| texts.get(&n).cloned());
+            let text = c.target_line.and_then(|n| texts.get(&n).cloned());
             (c.span.start_line, text.unwrap_or_default())
         })
         .collect()
@@ -1205,8 +1277,23 @@ fn first_visible_change(
     after: &str,
     opts: &MarkdownOptions,
 ) -> Result<Option<usize>, CoreError> {
-    let mut before = visible_blocks(before, opts)?.into_iter();
-    let mut after = visible_blocks(after, opts)?.into_iter();
+    if let Some(line) = first_difference(before, after, &comrak_options(opts))? {
+        return Ok(Some(line));
+    }
+    // 参照されていない脚注の定義は表示されないが、整形は書き直す（PR #163 のレビュー指摘）
+    match before.contains("[^") {
+        true => first_difference(before, after, &comrak_options_keep_footnotes(opts)),
+        false => Ok(None),
+    }
+}
+
+fn first_difference(
+    before: &str,
+    after: &str,
+    options: &Options,
+) -> Result<Option<usize>, CoreError> {
+    let mut before = visible_blocks(before, options)?.into_iter();
+    let mut after = visible_blocks(after, options)?.into_iter();
     let mut last = 1;
     loop {
         match (before.next(), after.next()) {
@@ -1219,11 +1306,11 @@ fn first_visible_change(
 }
 
 /// いちばん外側のブロックごとの、原稿での行と HTML。情報文字列（`title=` など）も HTML に含める
-fn visible_blocks(source: &str, opts: &MarkdownOptions) -> Result<Vec<(usize, String)>, CoreError> {
+fn visible_blocks(source: &str, options: &Options) -> Result<Vec<(usize, String)>, CoreError> {
     // 記号の違う箇条書きが続くとき、整形が間に入れて分けるコメント。表示されない
     const END_LIST: &str = "<!-- end list -->\n";
     let arena = Arena::new();
-    let mut options = comrak_options(opts);
+    let mut options = options.clone();
     options.render.full_info_string = true;
     let mut out = Vec::new();
     let root = parse_document(&arena, source, &options);

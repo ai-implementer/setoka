@@ -538,6 +538,70 @@ fn 抑制コメントの対象は整形で変わらない() {
     }
 }
 
+/// 抑制コメントの対象に飛ばす行は、構文木で見分ける（PR #163 のレビュー指摘）
+#[test]
+fn 脚注や区切りに見えるだけの行は抑制の対象になる() {
+    let lint = setoka_core::LintOptions::default();
+    let x = "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->";
+    let left = |source: &str, opts: &MarkdownOptions| -> Vec<usize> {
+        let page = page_from(source);
+        let diags = setoka_core::lint_page(&page, opts, &lint).unwrap();
+        setoka_core::apply_suppressions(diags, std::slice::from_ref(&page), opts, &lint)
+            .diags
+            .iter()
+            .filter(|d| d.rule.id == "fullwidth-alphanumeric")
+            .filter_map(|d| d.span.map(|s| s.start_line))
+            .collect()
+    };
+    let no_gfm = MarkdownOptions {
+        gfm: false,
+        ..MarkdownOptions::default()
+    };
+    assert_eq!(
+        left(&format!("{x}\n[^Ａ]:\n\nＢは次段落です。\n"), &no_gfm),
+        [4]
+    );
+    for code in ["[^1]:", "<!-- end list -->"] {
+        let src = format!("{x}\n\n    {code}\n\nＢは次段落です。\n");
+        assert_eq!(left(&src, &MarkdownOptions::default()), [5], "{src}");
+    }
+}
+
+/// 参照されていない脚注は表示されないが、整形は中身を書き直す（PR #163 のレビュー指摘）
+#[test]
+fn 参照されていない脚注の中も確かめる() {
+    for note in [
+        "[^1]:\n    | 式 | 説明 |\n    |---|---|\n    | a|b | 論理和 |\n",
+        "[^1]: *注意***重要**の手順\n",
+        "> [^1]: *注意***重要**の手順\n",
+        "[^1]: &#xFF21; です。\n",
+    ] {
+        let src = format!("# 題\n\n* 項目\n\n{note}");
+        assert_eq!(format_str(&src), src);
+    }
+}
+
+/// 文字参照が文字に戻ると、表記ゆれの検査の対象になる（PR #163 のレビュー指摘）
+#[test]
+fn 表記ゆれの検査の対象が変わる文字参照は整形しない() {
+    for text in ["&#xFF21; です。", "&#xFF76;ナ", "サ&#12540;バー", "&#50;月"] {
+        let src = format!("# 題\n\n* 項目\n\n{text}\n");
+        assert_eq!(format_str(&src), src);
+    }
+    for text in [
+        "&copy; 2026",
+        "A&mdash;B",
+        "caf&eacute;",
+        "&lt;b&gt; &amp; c",
+        "www.example.com/ＡＢＣ",
+        "[a@example.com](mailto:a@example.com)",
+        "[tel:０９０](tel:０９０)",
+    ] {
+        let out = format_str(&format!("# 題\n\n* 項目\n\n{text}\n"));
+        assert!(out.contains("- 項目"), "{text}");
+    }
+}
+
 #[test]
 fn 列の数を超えたセルがある表は整形しない() {
     let head = "| 式 | 説明 |\n|---|---|\n";

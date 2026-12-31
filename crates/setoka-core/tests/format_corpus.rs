@@ -2,7 +2,7 @@
 //!
 //! 確かめる条件:
 //! 1. もう一度整形しても変わらない
-//! 2. 本文の HTML・目次・図表のラベルが整形の前後で同じ
+//! 2. 本文の HTML・目次・図表のラベルが整形の前後で同じ（参照されていない脚注は、参照を足して比べる）
 //! 3. frontmatter のバイト列が変わらない
 //! 4. 改行コードが変わらない（CRLF の原稿の結果は、LF の原稿の結果を CRLF にしたものと同じ）
 //! 5. lint の結果（抑制コメントの対象を含む）が変わらない
@@ -26,34 +26,32 @@ const COUNT: usize = 2000;
 const SEED: u64 = 120;
 
 /// 原稿をまとめて読む（1 件ずつ一時ディレクトリを作ると遅い）
-fn pages_of(sources: &[String]) -> Vec<Page> {
+fn pages_of(sources: &[String], opts: &MarkdownOptions) -> Vec<Page> {
     let dir = tempfile::tempdir().unwrap();
     for (i, source) in sources.iter().enumerate() {
         fs::write(dir.path().join(format!("p{i:06}.md")), source).unwrap();
     }
-    let mut pages = build_source_pages(dir.path(), &[], &MarkdownOptions::default()).unwrap();
+    let mut pages = build_source_pages(dir.path(), &[], opts).unwrap();
     pages.sort_by(|a, b| a.rel.cmp(&b.rel));
     assert_eq!(pages.len(), sources.len());
     pages
 }
 
-fn format(page: &Page) -> String {
-    format_document(page, &MarkdownOptions::default()).unwrap()
+fn format(page: &Page, opts: &MarkdownOptions) -> String {
+    format_document(page, opts).unwrap()
 }
 
-/// 整形で変わってはいけないもの。`with_lint` のときは lint の結果も
-fn meaning(page: &Page, with_lint: bool) -> String {
-    let opts = MarkdownOptions::default();
-    let html = render_body_html(page, &opts, &NoopCodeBlockRenderer, &NoopUrlRewriter, None)
+/// 整形で変わってはいけないもの
+fn meaning(page: &Page, opts: &MarkdownOptions) -> String {
+    let html = render_body_html(page, opts, &NoopCodeBlockRenderer, &NoopUrlRewriter, None)
         .unwrap()
         .html;
     let lint = LintOptions::default();
-    let diags = lint_page(page, &opts, &lint).unwrap();
-    let kept = apply_suppressions(diags, std::slice::from_ref(page), &opts, &lint);
+    let diags = lint_page(page, opts, &lint).unwrap();
+    let kept = apply_suppressions(diags, std::slice::from_ref(page), opts, &lint);
     let mut diags: Vec<String> = kept
         .diags
         .iter()
-        .filter(|_| with_lint)
         // 文言の中の行番号（「最初の h1 は 3 行目」）は整形で動く
         .map(|d| {
             format!(
@@ -90,25 +88,38 @@ fn meaning(page: &Page, with_lint: bool) -> String {
         "{html}\n--- 目次\n{}\n--- ラベル\n{}\n--- lint（抑制 {}）\n{}",
         toc.join("\n"),
         labels.join("\n"),
-        if with_lint { kept.suppressed } else { 0 },
+        kept.suppressed,
         diags.join("\n")
     )
 }
 
 /// 満たさない条件（原稿の番号 → 説明）。原稿は LF
-fn problems(sources: &[String]) -> BTreeMap<usize, String> {
+fn problems(sources: &[String], opts: &MarkdownOptions) -> BTreeMap<usize, String> {
     let mut out = BTreeMap::new();
-    let before = pages_of(sources);
-    let once: Vec<String> = before.iter().map(format).collect();
-    let after = pages_of(&once);
+    let before = pages_of(sources, opts);
+    let once: Vec<String> = before.iter().map(|p| format(p, opts)).collect();
+    let after = pages_of(&once, opts);
     let crlf: Vec<String> = sources.iter().map(|s| s.replace('\n', "\r\n")).collect();
-    let crlf = pages_of(&crlf);
+    let crlf = pages_of(&crlf, opts);
+    // 参照されていない脚注は表示されないので、参照を足して比べる
+    let refer = |texts: &[String]| -> Vec<String> {
+        let notes = |(source, text): (&String, &String)| match opts.gfm && source.contains("[^") {
+            true => {
+                let at = frontmatter(text).map_or(0, |f| f.len() + "---\n\n---\n".len());
+                let (front, body) = text.split_at(at);
+                format!("{front}\n# 参照[^0][^1][^2]\n\n{body}")
+            }
+            false => String::new(),
+        };
+        sources.iter().zip(texts).map(notes).collect()
+    };
+    let before_notes = pages_of(&refer(sources), opts);
+    let after_notes = pages_of(&refer(&once), opts);
     for i in 0..sources.len() {
-        // 裸の URL を整形が `<…>` やリンクに変えると、検査しない範囲（URL の終わり）が少し動く
-        let with_lint = !["://", "www."].iter().any(|u| sources[i].contains(u));
-        let a = meaning(&before[i], with_lint);
-        let b = meaning(&after[i], with_lint);
-        let twice = format(&after[i]);
+        let whole = |page: &Page, notes: &Page| meaning(page, opts) + &meaning(notes, opts);
+        let a = whole(&before[i], &before_notes[i]);
+        let b = whole(&after[i], &after_notes[i]);
+        let twice = format(&after[i], opts);
         let problem = if twice != once[i] {
             format!("冪等でない\n--- 2 回目\n{twice}")
         } else if a != b {
@@ -116,7 +127,7 @@ fn problems(sources: &[String]) -> BTreeMap<usize, String> {
             format!("意味が変わる\n  前: {x}\n  後: {y}")
         } else if frontmatter(&sources[i]) != frontmatter(&once[i]) {
             "frontmatter が変わる".to_string()
-        } else if format(&crlf[i]) != once[i].replace('\n', "\r\n") {
+        } else if format(&crlf[i], opts) != once[i].replace('\n', "\r\n") {
             "CRLF の原稿の結果が違う".to_string()
         } else {
             continue;
@@ -147,12 +158,14 @@ fn frontmatter(source: &str) -> Option<&str> {
 }
 
 /// 同じ条件を破ったまま、原稿を短くする
-fn shrink(source: &str) -> String {
+fn shrink(source: &str, opts: &MarkdownOptions) -> String {
     let kind = |s: &str| {
         if !s.ends_with('\n') {
             return None;
         }
-        problems(&[s.to_string()])
+        // 短くした原稿は読めないこともある（frontmatter の書き間違いなど）
+        std::panic::catch_unwind(|| problems(&[s.to_string()], opts))
+            .ok()?
             .remove(&0)
             .map(|p| p.lines().next().unwrap().to_string())
     };
@@ -176,14 +189,14 @@ fn shrink(source: &str) -> String {
     now.into_iter().collect()
 }
 
-fn assert_sound(sources: &[String]) {
-    let found = problems(sources);
+fn assert_sound(sources: &[String], opts: &MarkdownOptions) {
+    let found = problems(sources, opts);
     let shown: Vec<String> = found
         .keys()
         .take(5)
         .map(|&i| {
-            let short = shrink(&sources[i]);
-            let why = problems(std::slice::from_ref(&short)).remove(&0);
+            let short = shrink(&sources[i], opts);
+            let why = problems(std::slice::from_ref(&short), opts).remove(&0);
             format!("=== {i}\n{short}\n--- {}", why.unwrap_or_default())
         })
         .collect();
@@ -237,6 +250,11 @@ const WORDS: &[&str] = &[
     "&lt;b&gt;",
     "&copy;",
     "&#50;",
+    "&#xFF21;",
+    "&#xFF76;",
+    "サ&#12540;バー",
+    "caf&eacute;",
+    "www.example.com/ＡＢＣ",
     "&nbsp;",
     "`code`",
     "`` a`b ``",
@@ -249,6 +267,8 @@ const WORDS: &[&str] = &[
     "<https://example.com/パス>",
     "www.example.com",
     "a@example.com",
+    "[a@example.com](mailto:a@example.com)",
+    "[tel:０９０](tel:０９０)",
     "s3://b/**/x",
     "file:///tmp/_a_/b.md",
     "[文言](a.md)",
@@ -320,7 +340,7 @@ fn block(r: &mut Random, depth: usize) -> String {
             _ => format!("用語\n\n{}", indent(&inner, ": ", "  ")),
         };
     }
-    match r.below(23) {
+    match r.below(26) {
         0..=3 => format!("{}\n", line(r)),
         4 => format!("{}\n{}\n", line(r), line(r)),
         5 => format!("{}  \n{}\\\n{}\n", line(r), line(r), line(r)),
@@ -393,13 +413,25 @@ fn block(r: &mut Random, depth: usize) -> String {
         // 別のエージェントの確認で見つけた書き方
         19 => format!("- [ ]\n- [x]\n\n{}\n", line(r)),
         20 => format!(
-            "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->\n[^{}]: {}\n",
+            "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->\n{}[^{}]: {}\n",
+            r.pick(&["", "", "    "]),
             r.below(3),
             line(r)
         ),
         21 => format!(
             "| 列 | 名 |\n|---|---|\n| {}|{} | 余り |\n",
             line(r),
+            line(r)
+        ),
+        22 => format!(
+            "[^{}]:\n{}",
+            r.below(3),
+            indent(&block(r, 0), "    ", "    ")
+        ),
+        23 => format!("[^{}]: {}\n", r.below(3), line(r)),
+        24 => format!(
+            "<!-- setoka-lint-disable-next-line fullwidth-alphanumeric -->\n\n    {}\n\n{}\n",
+            r.pick(&["[^1]:", "<!-- end list -->"]),
             line(r)
         ),
         _ => format!("用語\n{}: {}\n", r.pick(&["", "\n"]), line(r)),
@@ -430,15 +462,37 @@ fn 作った原稿は整形で壊れない() {
         std::env::var(name).map_or(default, |v| v.parse().expect("環境変数は整数で書く"))
     };
     let mut r = Random(number("FORMAT_CORPUS_SEED", SEED).max(1));
-    let sources: Vec<String> = (0..number("FORMAT_CORPUS_COUNT", COUNT as u64))
-        .map(|_| manuscript(&mut r))
-        .collect();
-    assert_sound(&sources);
-    // 整形できない原稿は元のまま返る。そればかりになって、上の検査が空振りしていないこと
-    let pages = pages_of(&sources);
-    let same = pages.iter().filter(|p| format(p) == p.source).count();
-    println!("{} 件中 {same} 件は整形で変わらない", sources.len());
-    assert!(same * 2 < sources.len(), "{same} 件が整形されない");
+    let count = number("FORMAT_CORPUS_COUNT", COUNT as u64) as usize;
+    let default = MarkdownOptions::default;
+    // 設定で切った記法は、同じ原稿でも別の構文になる
+    for (opts, count) in [
+        (default(), count),
+        (
+            MarkdownOptions {
+                gfm: false,
+                ..default()
+            },
+            count / 4,
+        ),
+        (
+            MarkdownOptions {
+                math: false,
+                ..default()
+            },
+            count / 4,
+        ),
+    ] {
+        let sources: Vec<String> = (0..count).map(|_| manuscript(&mut r)).collect();
+        assert_sound(&sources, &opts);
+        // 整形できない原稿は元のまま返る。そればかりになって、上の検査が空振りしていないこと
+        let pages = pages_of(&sources, &opts);
+        let same = pages
+            .iter()
+            .filter(|p| format(p, &opts) == p.source)
+            .count();
+        println!("{count} 件中 {same} 件は整形で変わらない");
+        assert!(same * 10 < count * 7, "{same} 件が整形されない");
+    }
 }
 
 /// docs サイトと雛形の原稿
@@ -454,7 +508,7 @@ fn docs_と雛形の原稿は整形で壊れない() {
         .iter()
         .map(|f| fs::read_to_string(f).unwrap().replace("\r\n", "\n"))
         .collect();
-    assert_sound(&sources);
+    assert_sound(&sources, &MarkdownOptions::default());
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
