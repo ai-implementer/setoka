@@ -23,6 +23,9 @@
 //! `fmt`（setoka-cli の `commands/check.rs`）を報告する。
 //! 全ルールの一覧は `docs/content/reference/rules.md`
 
+use std::collections::BTreeSet;
+use std::ops::Range;
+
 use crate::diagnostics::{DiagBase, Diagnostic};
 use crate::error::CoreError;
 use crate::frontmatter::{KNOWN_KEYS, detect_unrecognized, top_level_keys};
@@ -83,10 +86,10 @@ pub(crate) fn lint_project(
 }
 
 /// 表記ゆれの検査（crate hebesu）の 1 件を、テキストノードの位置から setoka の診断にする。
-/// 文言は hebesu のものを使い、`suffix`（`lint.terms` の案内など setoka の部分）を後ろに足す
+/// `segment` は文章の位置。文言は hebesu のものを使い、`suffix`（`lint.terms` の案内など setoka の部分）を後ろに足す
 fn wording_diagnostic(
     rel: &std::path::Path,
-    node: &SourceSpan,
+    segment: &SourceSpan,
     finding: hebesu::Finding,
     suffix: &str,
 ) -> Diagnostic {
@@ -95,7 +98,7 @@ fn wording_diagnostic(
         base: DiagBase::Content,
         rel: rel.to_path_buf(),
         span: Some(run_span(
-            node,
+            segment,
             finding.range.start,
             finding.range.end - finding.range.start,
         )),
@@ -116,11 +119,11 @@ fn wording_rule(rule: hebesu::Rule) -> rules::Rule {
 
 /// fullwidth-alphanumeric / halfwidth-kana: 文字クラスの連続 run を 1 診断にまとめる（検査は hebesu）
 fn check_char_classes(page: &Page, opts: &MarkdownOptions, out: &mut Vec<Diagnostic>) {
-    for (text, span) in &markdown::extract_text_spans(&page.source, opts) {
-        let found = hebesu::fullwidth_alphanumeric(text)
+    for s in &markdown::extract_text_spans(&page.source, opts) {
+        let found = hebesu::fullwidth_alphanumeric(&s.text)
             .into_iter()
-            .chain(hebesu::halfwidth_kana(text));
-        out.extend(found.map(|f| wording_diagnostic(&page.rel, span, f, "")));
+            .chain(hebesu::halfwidth_kana(&s.text));
+        out.extend(found.map(|f| wording_diagnostic(&page.rel, &s.span, f, "")));
     }
 }
 
@@ -144,15 +147,15 @@ fn check_katakana_choon(pages: &[Page], opts: &MarkdownOptions, out: &mut Vec<Di
     // 合成ページ（用語集）は原稿ではないので、多数決の母数にも報告先にもしない
     // （[`lint_page`] と同じ理由）
     for (page, _) in crate::source_pages(pages) {
-        for (text, span) in &markdown::extract_text_spans(&page.source, opts) {
-            tally.add(text, (&page.rel, *span));
+        for s in &markdown::extract_text_spans(&page.source, opts) {
+            tally.add(&s.text, (&page.rel, s.span));
         }
     }
     out.extend(
         tally
             .finish()
             .into_iter()
-            .map(|((rel, node), f)| wording_diagnostic(rel, &node, f, "")),
+            .map(|((rel, span), f)| wording_diagnostic(rel, &span, f, "")),
     );
 }
 
@@ -165,11 +168,11 @@ fn check_terms(
     terms: &std::collections::BTreeMap<String, Vec<String>>,
     out: &mut Vec<Diagnostic>,
 ) {
-    for (text, span) in &markdown::extract_text_spans(&page.source, opts) {
+    for s in &markdown::extract_text_spans(&page.source, opts) {
         out.extend(
-            hebesu::term_variants(text, terms)
+            hebesu::term_variants(&s.text, terms)
                 .into_iter()
-                .map(|f| wording_diagnostic(&page.rel, span, f, "（lint.terms）")),
+                .map(|f| wording_diagnostic(&page.rel, &s.span, f, "（lint.terms）")),
         );
     }
 }
@@ -451,21 +454,21 @@ fn line_span(raw: &str, fm_span: &SourceSpan, idx: usize) -> SourceSpan {
 /// `fix` を持つ診断をソースへ適用する（`setoka lint --fix` 用）。
 /// span の列は comrak と同じ 1 始まり・バイト基準（fix 対象ルールの end_col は排他）。
 /// 位置の後ろから適用して前方のオフセットを保ち、範囲が交差する fix は
-/// 先勝ちでスキップする（スキップ分は次の再 lint で再検出される）。
+/// 先勝ちでスキップする（スキップ分は次の再 lint で再検出される）。直すと Markdown の構造が変わる fix
+/// （[`markdown::Outline`]）は当てない。
 /// 戻り値は (適用後ソース, 適用件数)
-pub(crate) fn apply_fixes(source: &str, diags: &[Diagnostic]) -> (String, usize) {
-    // 行頭のバイトオフセット（1 始まり行番号 − 1 で引く）
-    let mut line_starts = vec![0usize];
-    line_starts.extend(
-        source
-            .bytes()
-            .enumerate()
-            .filter(|&(_, b)| b == b'\n')
-            .map(|(i, _)| i + 1),
-    );
+pub(crate) fn apply_fixes(
+    source: &str,
+    diags: &[Diagnostic],
+    opts: &MarkdownOptions,
+    linked: &BTreeSet<String>,
+) -> (String, usize) {
+    // 行頭のバイトオフセット（1 始まり行番号 − 1 で引く）。診断の行番号は comrak のもので、CR だけの改行も
+    // 1 行と数える。LF だけを数えると、CR の混ざった原稿で別の行を書き換える（PR #161 のレビュー指摘）
+    let line_starts = markdown::line_starts(source);
 
     // (開始バイト, 終了バイト, 置換文字列) へ変換。範囲外・非文字境界は防御的に捨てる
-    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+    let mut edits: Vec<Edit> = Vec::new();
     for d in diags {
         let (Some(span), Some(fix)) = (d.span, d.fix.as_deref()) else {
             continue;
@@ -488,26 +491,101 @@ pub(crate) fn apply_fixes(source: &str, diags: &[Diagnostic]) -> (String, usize)
         {
             continue;
         }
-        edits.push((start, end, fix));
+        edits.push((start..end, fix));
     }
 
-    edits.sort_by_key(|&(start, end, _)| std::cmp::Reverse((start, end)));
-    let mut out = source.to_string();
-    let mut applied = 0usize;
-    let mut last_start = usize::MAX;
-    for (start, end, fix) in edits {
-        if end > last_start {
-            continue; // 適用済み範囲と交差（同一範囲の重複含む）
-        }
-        out.replace_range(start..end, fix);
-        last_start = start;
-        applied += 1;
+    if edits.is_empty() {
+        return (source.to_string(), 0);
     }
-    (out, applied)
+    let before = markdown::Outline::new(source, opts, linked);
+    apply_edits(source, edits, &|new, edits| {
+        before.with(edits) == markdown::Outline::new(new, opts, linked).with(&[])
+    })
+}
+
+/// 置き換え 1 つ（原文のバイトの範囲と、新しい文字列）
+type Edit<'a> = (Range<usize>, &'a str);
+
+/// 置き換えを当てる。（当てた後の原文, 当てた数）を返す。
+///
+/// - 範囲が重なる・隣り合うものは、一緒に当てない。後ろにあるほうを先に試し、当てたら残りは次の回で見つけ直す
+///   （隣り合うものを一緒に当てると、`サーバｰ` が `サーバーー` になる）。当てなかったら、隣のものを試す
+/// - 当てると `keeps`（構造が変わらないか）が偽になるものは当てない
+fn apply_edits(
+    source: &str,
+    mut edits: Vec<Edit>,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
+) -> (String, usize) {
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse((r.start, r.end)));
+    let mut accepted: Vec<Edit> = Vec::new();
+    while !edits.is_empty() {
+        let mut limit = usize::MAX;
+        let (batch, rest) = edits.into_iter().partition::<Vec<_>, _>(|(r, _)| {
+            let take = r.end < limit;
+            if take {
+                limit = r.start;
+            }
+            take
+        });
+        accept(source, &batch, &mut accepted, keeps);
+        // 当てたものに触れる候補は、次の回で見つけ直す
+        edits = rest
+            .into_iter()
+            .filter(|(r, _)| {
+                accepted
+                    .iter()
+                    .all(|(a, _)| r.end < a.start || a.end < r.start)
+            })
+            .collect();
+    }
+    (replaced(source, &accepted), accepted.len())
+}
+
+/// `edits` をまとめて当ててみて、構造が変わるなら半分に分けて試す（変わる原因になるものだけを外す）
+fn accept<'a>(
+    source: &str,
+    edits: &[Edit<'a>],
+    accepted: &mut Vec<Edit<'a>>,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
+) {
+    if edits.is_empty() {
+        return;
+    }
+    let kept = accepted.clone();
+    accepted.extend_from_slice(edits);
+    accepted.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    if keeps(&replaced(source, accepted), accepted) {
+        return;
+    }
+    *accepted = kept;
+    if edits.len() > 1 {
+        let (a, b) = edits.split_at(edits.len() / 2);
+        accept(source, a, accepted, keeps);
+        accept(source, b, accepted, keeps);
+    }
+}
+
+/// `edits`（後ろから順・重ならない）で置き換えた原文
+fn replaced(source: &str, edits: &[Edit]) -> String {
+    let mut out = source.to_string();
+    for (range, new) in edits {
+        out.replace_range(range.clone(), new);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// ほかのページからのリンクが無いときの `apply_fixes`
+    fn apply_fixes(
+        source: &str,
+        diags: &[crate::Diagnostic],
+        opts: &MarkdownOptions,
+    ) -> (String, usize) {
+        super::apply_fixes(source, diags, opts, &Default::default())
+    }
+
     use std::fs;
 
     use crate::{DiagBase, LintOptions, MarkdownOptions, Page, build_source_pages};
@@ -1055,7 +1133,7 @@ mod tests {
         };
         let diags =
             super::lint_page(&page_from(source), &MarkdownOptions::default(), &opts).unwrap();
-        let (fixed, n) = super::apply_fixes(source, &diags);
+        let (fixed, n) = apply_fixes(source, &diags, &MarkdownOptions::default());
         assert_eq!(n, 2, "{diags:?}");
         assert_eq!(
             fixed,
@@ -1075,7 +1153,7 @@ mod tests {
         };
         let diags =
             super::lint_page(&page_from(source), &MarkdownOptions::default(), &opts).unwrap();
-        let (fixed, n) = super::apply_fixes(source, &diags);
+        let (fixed, n) = apply_fixes(source, &diags, &MarkdownOptions::default());
         assert_eq!(n, 3, "{diags:?}");
         assert_eq!(fixed, "# t\n\nWeb の データ をサーバーへ。\n");
 
@@ -1100,12 +1178,20 @@ mod tests {
             fix: Some(fix.to_string()),
         };
         // [3,6) を先に適用（後ろ優先）し、交差する [1,4) はスキップ
-        let (fixed, n) = super::apply_fixes("abcdef", &[mk(1, 4, "X"), mk(3, 6, "Y")]);
+        let (fixed, n) = apply_fixes(
+            "abcdef",
+            &[mk(1, 4, "X"), mk(3, 6, "Y")],
+            &MarkdownOptions::default(),
+        );
         assert_eq!(n, 1);
         assert_eq!(fixed, "abYf");
 
         // 同一範囲の重複（term-variant と katakana-choon の二重報告相当）は 1 回だけ
-        let (fixed, n) = super::apply_fixes("abcdef", &[mk(2, 5, "Z"), mk(2, 5, "Z")]);
+        let (fixed, n) = apply_fixes(
+            "abcdef",
+            &[mk(2, 5, "Z"), mk(2, 5, "Z")],
+            &MarkdownOptions::default(),
+        );
         assert_eq!(n, 1);
         assert_eq!(fixed, "aZef");
     }
@@ -1183,5 +1269,126 @@ mod tests {
         let formatted =
             crate::format_document(&page_from(source), &MarkdownOptions::default()).unwrap();
         assert_eq!(formatted, source);
+    }
+
+    /// エスケープ・文字参照の後ろでも、位置と自動修正が原文の文字を指す（v0.24 Phase 119。以前は戻した文字列で
+    /// 数えていたので、`&lt; 重要なＡＢＣ` が `&lt; 重要CＣ` になっていた）
+    #[test]
+    fn エスケープと文字参照の後ろのゆれも正しく直す() {
+        for prefix in [
+            "",
+            "\\*",
+            "\\*\\*",
+            "\\*\\*\\*\\*",
+            "&lt;",
+            "&amp;",
+            "&lt;\\*",
+            "\\*&copy;あ&lt;",
+        ] {
+            for (before, after) in [("ＡＢＣ", "ABC"), ("ｻｰﾊﾞ", "サーバ")] {
+                let source = format!("# 題\n\n{prefix} 重要な{before}です。\n");
+                let diags = lint(&source);
+                assert_eq!(diags.len(), 1, "{source}: {diags:?}");
+                let (fixed, n) = apply_fixes(&source, &diags, &MarkdownOptions::default());
+                assert_eq!(n, 1, "{source}");
+                assert_eq!(fixed, source.replace(before, after));
+            }
+        }
+    }
+
+    /// URL をそのまま文言にしたリンクは検査しない（直すとリンク先が変わる）
+    #[test]
+    fn 裸の_url_の中は検査しない() {
+        assert!(lint("# 題\n\n<https://example.com/ｻｰﾊﾞ>\n").is_empty());
+        assert_eq!(lint("# 題\n\n[ｻｰﾊﾞ](https://example.com/)\n").len(), 1);
+    }
+
+    /// CR だけの改行が混ざっていても、別の行を書き換えない（PR #161 のレビュー指摘）
+    #[test]
+    fn 改行コードが混ざった原稿も正しく直す() {
+        for nl in ["\r", "\n", "\r\n"] {
+            let source = format!("# 題\n\nabc{nl}&amp; ＡＢＣ\n重要な文章です。\n");
+            let (fixed, n) = apply_fixes(&source, &lint(&source), &MarkdownOptions::default());
+            assert_eq!((fixed, n), (source.replace("ＡＢＣ", "ABC"), 1), "{nl:?}");
+        }
+    }
+
+    /// hebesu-cli と同じ結果になる（例は hebesu-cli のテストと共有する。PR #161 のレビュー指摘）
+    #[test]
+    fn hebesu_cli_と共通の例で同じ結果になる() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hebesu-cli/tests/markdown");
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        let opts = MarkdownOptions::default();
+        let options = LintOptions {
+            terms: [
+                ("サーバー", "サーバ"),
+                ("Copyright", "copy"),
+                ("アンプ", "amp"),
+                ("図", "fig"),
+                ("データベース", "ＤＢ"),
+            ]
+            .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
+            .into(),
+            ..LintOptions::default()
+        };
+        let wording = [
+            "fullwidth-alphanumeric",
+            "halfwidth-kana",
+            "katakana-choon",
+            "term-variant",
+        ];
+        let find = |source: &str| -> Vec<crate::Diagnostic> {
+            let page = page_from(source);
+            let mut diags = super::lint_page(&page, &opts, &options).unwrap();
+            diags.extend(super::lint_project(&[page], &opts).unwrap());
+            diags.retain(|d| wording.contains(&d.rule.id));
+            diags
+        };
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let Some(name) = name.strip_suffix(".report.txt") else {
+                continue;
+            };
+            let source = read(&format!("{name}.md"));
+            let diags = find(&source);
+            let report: Vec<String> = diags
+                .iter()
+                .map(|d| {
+                    let fix = d.fix.as_deref().unwrap_or("-");
+                    format!("{} {} {fix}", d.span.unwrap().start_line, d.rule.id)
+                })
+                .collect();
+            let expected = read(&format!("{name}.report.txt"));
+            assert_eq!(report, expected.lines().collect::<Vec<_>>(), "{name}");
+            let mut fixed = source;
+            loop {
+                let (next, n) = apply_fixes(&fixed, &find(&fixed), &MarkdownOptions::default());
+                fixed = next;
+                if n == 0 {
+                    break;
+                }
+            }
+            assert_eq!(fixed, read(&format!("{name}.fixed.md")), "{name}");
+            checked += 1;
+        }
+        assert!(checked >= 5, "例が見つからない");
+    }
+
+    /// 図表のキャプションの種別とラベルを保つ（PR #161 のレビュー指摘。`リスト:` を直すとキャプションでなくなり、
+    /// `[](#lst:sample)` が切れていた）
+    #[test]
+    fn キャプションの種別を表す語は直さない() {
+        let options = LintOptions {
+            terms: [("一覧".to_string(), vec!["リスト".to_string()])].into(),
+            ..LintOptions::default()
+        };
+        let opts = MarkdownOptions::default();
+        let source = "# 題\n\nリスト: 例 {#lst:sample}\n\n詳しくは [](#lst:sample) のリスト。\n";
+        let diags = super::lint_page(&page_from(source), &opts, &options).unwrap();
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        let (fixed, n) = apply_fixes(source, &diags, &opts);
+        assert_eq!((fixed, n), (source.replace("のリスト", "の一覧"), 1));
     }
 }

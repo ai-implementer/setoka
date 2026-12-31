@@ -745,8 +745,24 @@ pub fn lint_project(pages: &[Page], opts: &MarkdownOptions) -> Result<Vec<Diagno
 /// （`setoka lint --fix` 用）。範囲が交差する fix は先勝ちでスキップするため、
 /// 適用後に再 lint → 再適用の繰り返しで不動点に到達させる想定。
 /// 戻り値は (適用後ソース, 適用件数)
-pub fn apply_fixes(source: &str, diags: &[Diagnostic]) -> (String, usize) {
-    lint::apply_fixes(source, diags)
+///
+/// `linked` はこのページのアンカーのうち、リンクされているもの（[`linked_anchors`]）。アンカーが変わる修正は当てない
+pub fn apply_fixes(
+    source: &str,
+    diags: &[Diagnostic],
+    opts: &MarkdownOptions,
+    linked: &std::collections::BTreeSet<String>,
+) -> (String, usize) {
+    lint::apply_fixes(source, diags, opts, linked)
+}
+
+/// 本文のリンクが指しているアンカーを、リンク先のページ（`Page::rel`）ごとに集める（`setoka lint --fix` 用。
+/// 見出しを直すとアンカーが変わり、リンクが切れるため）。リンク先の決め方は [`check_links`] と同じ
+pub fn linked_anchors(
+    pages: &[Page],
+    opts: &MarkdownOptions,
+) -> std::collections::HashMap<std::path::PathBuf, std::collections::BTreeSet<String>> {
+    linkcheck::linked_anchors(pages, opts)
 }
 
 /// 内部リンク・アンカーの静的検査（`setoka check` 用）。

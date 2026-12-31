@@ -100,10 +100,11 @@ setoka-index → setoka-core, mikan       mikan-wasm → mikan
 setoka-core → shikuwasa, hebesu, kunenbo
 amanatsu → shikuwasa（json）
 setoka-config → kabosu（通常依存はこれだけ）
+hebesu-cli → hebesu, kabosu, kunenbo（ほかに comrak。setoka-* には依存しない）
 （mikan は native/wasm 共通の本体。mikan-wasm はその wasm ラッパで、
 トークナイザ・フォーマット・抜粋生成を 1 実装で共有する）
-tankan・mikan・mikan-wasm・kabosu・shikuwasa・amanatsu・hebesu・jabara・kunenbo は他の setoka crate 非依存の汎用ライブラリ
-（tankan・mikan・kabosu・shikuwasa・amanatsu・hebesu・jabara・kunenbo は crates.io で公開済み。kunenbo は v0.22 Phase 106 で setoka-core の output.rs から切り出した。検索スタックの書き側集約は
+tankan・mikan・mikan-wasm・kabosu・shikuwasa・amanatsu・hebesu・hebesu-cli・jabara・kunenbo は他の setoka crate 非依存の汎用ライブラリ
+（tankan・mikan・kabosu・shikuwasa・amanatsu・hebesu・jabara・kunenbo は crates.io で公開済み。hebesu-cli は v0.24 Phase 119 で足した（bin: hebesu）。kunenbo は v0.22 Phase 106 で setoka-core の output.rs から切り出した。検索スタックの書き側集約は
 mikan::build、読み側クエリエンジンは SearchEngine にあり、
 setoka-index はページ抽出とファイル I/O だけの薄い呼び出し側）
 ```
@@ -312,7 +313,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   フラグ・`--format json` のキー・診断ルールの名前を消す・改名する変更はマイナー版だけで、
   `--format json` のキーはマイナー版でも消さない。リリースノートの「非互換と注意」はこのページの
   対象を見て書く（`release` スキル）
-- **汎用ライブラリ（tankan / mikan / kabosu / shikuwasa / amanatsu / hebesu / jabara / kunenbo）** — setoka のリリースと非同期。手順は
+- **汎用ライブラリ（tankan / mikan / kabosu / shikuwasa / amanatsu / hebesu / hebesu-cli / jabara / kunenbo）** — setoka のリリースと非同期。手順は
   **`publish-crate` スキル**（kabosu は publish 前に fuzz 必須。amanatsu は crates.io の
   shikuwasa に依存するので、shikuwasa の版を上げたら先に shikuwasa を publish する）
   - fuzz.yml は 4 crate の対象（kabosu 3・mikan のシャード・shikuwasa の `parse`・tankan の `render_svg`）を
@@ -564,7 +565,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
 - **書き込みの口は clippy で縛っている**（ルートの `clippy.toml` の `disallowed-methods`。10-12 レビューの R8）。
   std::fs・tokio::fs の書き込み・削除・作成（リンクの作成・`set_permissions` を含む）と、経路を検査しない
   `kunenbo::write_if_changed`（`setoka_core::output` からは再エクスポートしない）を直に呼ぶと CI の clippy が落ちる。許しているのは kunenbo（crate 全体）・
-  `rewrite_source` と一時ファイルの作成・`setoka new` の雛形の書き出し（関数に `#[expect(…, reason)]`）・テストのコード
+  `setoka new` の雛形の書き出し（関数に `#[expect(…, reason)]`）・テストのコード
   （crate のルートの `cfg_attr(test, …)` と結合テストのファイルの先頭）だけ。**新しい書き込みのために allow を足さない**。
   mikan も v0.23 Phase 114 から縛りに入っている（それまでは crate の `clippy.toml` で外していた）
 
@@ -588,7 +589,7 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   内包している。`fs::write(src, …)` で原稿のパスへ直に書かない。**一時ファイルを固定名で作らない** =
   `create_new` で排他的に、Unix では作成時から 600 で作る（固定名へ書くと置かれたリンクを辿る・
   既定の権限で作ると本文を書いてから権限を戻すまで他人が読める。PR #47 の指摘。rename の
-  行き先の一時名も、まだ何も無い名前を選ぶ）
+  行き先の一時名も、まだ何も無い名前を選ぶ）。実体は kunenbo の `rewrite_file`（v0.24 Phase 119。hebesu-cli と共有する）
 - **fmt の独自記法温存は fmt 経路限定**
   - format_commonmark は `{#fig:x}` を `{\#fig:x}` へ、`[!NOTE]-` を `[!NOTE] -` へ変えるので
     `restore_setoka_syntax` が書いた形に戻すが、これを呼ぶのは `format_document` だけ
@@ -602,6 +603,12 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   `fix`）に変えるだけ（`wording_diagnostic`）。文言は hebesu のもので、`term-variant` だけ「（lint.terms）」を足す。
   ルールの名前は hebesu の `Rule::name` と同じ（lint.rs のテストが縛る）。長音符のゆれは `ChoonTally` に全ページの
   テキストを足して集計する
+  - **hebesu-cli（bin: hebesu）は `setoka lint` と同じ結果にする**（v0.24 Phase 119）。comrak の拡張は setoka-core の
+    `comrak_options` とそろえる（`crates/hebesu-cli/src/text.rs`）。片方の拡張を変えたら、もう片方も直す。
+    `crates/hebesu-cli/tests/markdown/` の例を両方のテストが読む
+  - **自動修正は、直した原稿を解析し直し、構造と文章の場所が同じときだけ当てる**（`Outline` と `apply_edits`。PR #161 のレビュー指摘）。
+    壊れる書き方を 1 つずつ除く方法に戻さない（除外は漏れる）。setoka だけの書き方（図表のキャプションなど、comrak の構文木に
+    出ないもの）を足したら、setoka-core の `Outline` でも見る
 
 ### docs サイトと CI
 

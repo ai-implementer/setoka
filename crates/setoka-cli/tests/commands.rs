@@ -350,3 +350,43 @@ fn check_は_mermaid_の図の書き間違いを知らせ_抑制できる() {
         project.run(&["check"]).expect(0);
     }
 }
+
+/// リンクされている見出しは直さない（アンカーが変わってリンクが切れる）。自分自身への相対リンク・別のページ・
+/// ルート絶対のどれも見る。リンクされていない見出しは直す（PR #161 のレビュー指摘）
+#[test]
+fn lint_fix_はリンクされている見出しを直さない() {
+    let project = Project::new();
+    project.write(
+        "content/guide/page.md",
+        "# 題\n\n## ＡＰＩ\n\n[見る](./page.md#ａｐｉ)\n\n## Ｂ\n\n## Ｃ\n\n## Ｄ\n",
+    );
+    project.write(
+        "content/other.md",
+        "# 別\n\n[B](guide/page.md#ｂ) と [C](/guide/page/#%EF%BD%83)\n",
+    );
+    let run = project.run(&["lint", "--fix"]).expect(1);
+    assert!(run.stdout.contains("3 件は、直すと"), "{}", run.stdout);
+    let page = project.read("content/guide/page.md");
+    assert!(page.contains("## ＡＰＩ") && page.contains("## Ｂ") && page.contains("## Ｃ"));
+    assert!(page.contains("## D"), "{page}");
+    let check = project.run(&["check"]).expect(1);
+    assert!(!check.stdout.contains("broken-anchor"), "{}", check.stdout);
+}
+
+/// 用語辞書が互いを指しているときは、構造のせいにしない（PR #161 のレビュー指摘）
+#[test]
+fn lint_fix_は循環する用語辞書を知らせる() {
+    let project = Project::new();
+    project.write(
+        "setoka.toml",
+        "[site]\ntitle = \"テスト\"\n\n[lint.terms]\n\"いぬ\" = [\"ねこ\"]\n\"ねこ\" = [\"いぬ\"]\n",
+    );
+    project.write("content/a.md", "# 題\n\nねこ\n");
+    let run = project.run(&["lint", "--fix"]).expect(1);
+    assert!(
+        run.stdout.contains("互いを指していないか"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("構造"), "{}", run.stdout);
+}

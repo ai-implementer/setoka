@@ -4,7 +4,7 @@ name = "kunenbo"
 # 切り出した）。monorepo のまま crates.io へ公開する（開発は setoka ワークスペースで一体・repository は monorepo を
 # 指す）。バージョンは workspace と独立で、変更時にだけ上げて publish する（手順は `publish-crate` スキル）
 description = "Safe writes into an output directory: relative path validation, symlink checks along the path, write-if-changed, atomic replace, and orphan cleanup that is safe on case-insensitive file systems"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

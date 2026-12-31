@@ -1,0 +1,33 @@
+[package]
+name = "hebesu-cli"
+# 日本語の表記ゆれを検査するコマンド（bin: hebesu。setoka-* に依存しない。v0.24 Phase 119）。検査そのものは
+# 依存ゼロのライブラリ hebesu にあり、ここは Markdown の読み取り・設定・自動修正だけを持つ。バージョンは workspace と
+# 独立で、変更時にだけ上げて publish する（手順は `publish-crate` スキル）
+description = "Command-line linter for Japanese orthographic variants in Markdown and plain text, with auto-fix (installs the `hebesu` command)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["japanese", "lint", "markdown", "proofreading", "cli"]
+categories = ["command-line-utilities", "text-processing"]
+
+[[bin]]
+name = "hebesu"
+path = "src/main.rs"
+# ライブラリの hebesu と rustdoc の出力先が重なる
+doc = false
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+comrak = { workspace = true }
+hebesu = { workspace = true }
+kabosu = { workspace = true }
+kunenbo = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
