@@ -156,6 +156,19 @@ pub fn run(cx: &crate::cx::Cx, fix: bool, format: diag::Format) -> anyhow::Resul
         }
     }
 
+    // 候補があるのに残ったものは、直すと構造が変わるので当てなかったもの（`apply_fixes`）
+    let kept = diags.iter().filter(|d| d.fix.is_some()).count();
+    if fix && kept > 0 {
+        let line = format!(
+            "{kept} 件は、直すと Markdown の構造（強調・リンク・見出しのアンカーなど）が変わるので残しました。手で直してください"
+        );
+        if progress_to_stdout {
+            outln!("{line}");
+        } else {
+            eprintln!("{line}");
+        }
+    }
+
     diag::report(
         format,
         diags,
@@ -276,7 +289,7 @@ mod tests {
             |pages| {
                 Ok(pages
                     .iter()
-                    .filter_map(|p| replace(p, "\nA", "\nB").or_else(|| replace(p, "\nB", "\nC")))
+                    .filter_map(|p| replace(p, "A", "B").or_else(|| replace(p, "B", "C")))
                     .collect())
             },
             writer(&writes),
@@ -300,7 +313,7 @@ mod tests {
             |pages| {
                 Ok(pages
                     .iter()
-                    .filter_map(|p| replace(p, "\nX", "\nY").or_else(|| replace(p, "\nY", "\nX")))
+                    .filter_map(|p| replace(p, "X", "Y").or_else(|| replace(p, "Y", "X")))
                     .collect())
             },
             writer(&writes),

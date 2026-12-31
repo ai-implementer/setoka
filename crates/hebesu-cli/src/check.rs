@@ -8,7 +8,7 @@ use hebesu::{ChoonTally, Finding, Rule};
 
 use crate::config::Config;
 use crate::files::{self, Target};
-use crate::text;
+use crate::text::{self, Outline};
 
 /// 直した結果が別のゆれになることがあるので、直すものが無くなるまで繰り返す。その上限
 const MAX_ROUNDS: usize = 10;
@@ -67,17 +67,18 @@ fn find(documents: &[Document], config: &Config) -> Vec<Vec<Finding>> {
         let mut here = Vec::new();
         for range in ranges(doc) {
             let part = &doc.source[range.clone()];
-            if config.enabled(Rule::FullwidthAlphanumeric) {
-                here.extend(shift(hebesu::fullwidth_alphanumeric(part), range.start));
-            }
-            if config.enabled(Rule::HalfwidthKana) {
-                here.extend(shift(hebesu::halfwidth_kana(part), range.start));
-            }
+            // 辞書を先にする。同じ範囲に候補が 2 つあるとき（`"データベース" = ["ＤＢ"]`）は、先のものを当てる
             if config.enabled(Rule::TermVariant) {
                 here.extend(shift(
                     hebesu::term_variants(part, &config.terms),
                     range.start,
                 ));
+            }
+            if config.enabled(Rule::FullwidthAlphanumeric) {
+                here.extend(shift(hebesu::fullwidth_alphanumeric(part), range.start));
+            }
+            if config.enabled(Rule::HalfwidthKana) {
+                here.extend(shift(hebesu::halfwidth_kana(part), range.start));
             }
             if config.enabled(Rule::KatakanaChoon) {
                 tally.add(part, (i, range.start));
@@ -117,7 +118,7 @@ fn shift(findings: Vec<Finding>, start: usize) -> impl Iterator<Item = Finding> 
 
 /// 直せるゆれを直して書き戻す。（直した件数, 書き換えたファイルの数）を返し、`documents` も直した後の
 /// 中身にする。候補の無いゆれ（長音符の多数派が決まらないもの）と、直すと Markdown の
-/// 構造が変わるもの（[`text::structure`]）は残る
+/// 構造が変わるもの（[`Outline`]）は残る
 pub fn fix(documents: &mut [Document], config: &Config) -> anyhow::Result<(usize, usize)> {
     let before: Vec<String> = documents.iter().map(|d| d.source.clone()).collect();
     let mut fixed = 0;
@@ -175,8 +176,12 @@ fn apply(doc: &mut Document, findings: &[Finding]) -> usize {
     if edits.is_empty() {
         return 0;
     }
-    let before = is_markdown(doc).then(|| text::structure(&doc.source));
-    let keeps = |new: &str| before.as_ref().is_none_or(|b| text::structure(new) == *b);
+    let before = is_markdown(doc).then(|| Outline::new(&doc.source));
+    let keeps = |new: &str, edits: &[Edit]| {
+        before
+            .as_ref()
+            .is_none_or(|b| b.with(edits) == Outline::new(new).with(&[]))
+    };
     let (new, applied) = apply_edits(&doc.source, edits, &keeps);
     doc.source = new;
     applied
@@ -187,25 +192,36 @@ type Edit<'a> = (Range<usize>, &'a str);
 
 /// 置き換えを当てる。（当てた後の原文, 当てた数）を返す。
 ///
-/// - 範囲が重なる・隣り合うものは、後ろにあるほうだけを当てる（残りは次の回で見つけ直す。隣り合うものを一緒に
-///   当てると、`サーバｰ` が `サーバーー` になる）
+/// - 範囲が重なる・隣り合うものは、一緒に当てない。後ろにあるほうを先に試し、当てたら残りは次の回で見つけ直す
+///   （隣り合うものを一緒に当てると、`サーバｰ` が `サーバーー` になる）。当てなかったら、隣のものを試す
 /// - 当てると `keeps`（構造が変わらないか）が偽になるものは当てない
 fn apply_edits(
     source: &str,
     mut edits: Vec<Edit>,
-    keeps: &dyn Fn(&str) -> bool,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
 ) -> (String, usize) {
     edits.sort_by_key(|(r, _)| std::cmp::Reverse((r.start, r.end)));
-    let mut limit = usize::MAX;
-    edits.retain(|(r, _)| {
-        let keep = r.end < limit;
-        if keep {
-            limit = r.start;
-        }
-        keep
-    });
-    let mut accepted = Vec::new();
-    accept(source, &edits, &mut accepted, keeps);
+    let mut accepted: Vec<Edit> = Vec::new();
+    while !edits.is_empty() {
+        let mut limit = usize::MAX;
+        let (batch, rest) = edits.into_iter().partition::<Vec<_>, _>(|(r, _)| {
+            let take = r.end < limit;
+            if take {
+                limit = r.start;
+            }
+            take
+        });
+        accept(source, &batch, &mut accepted, keeps);
+        // 当てたものに触れる候補は、次の回で見つけ直す
+        edits = rest
+            .into_iter()
+            .filter(|(r, _)| {
+                accepted
+                    .iter()
+                    .all(|(a, _)| r.end < a.start || a.end < r.start)
+            })
+            .collect();
+    }
     (replaced(source, &accepted), accepted.len())
 }
 
@@ -214,17 +230,18 @@ fn accept<'a>(
     source: &str,
     edits: &[Edit<'a>],
     accepted: &mut Vec<Edit<'a>>,
-    keeps: &dyn Fn(&str) -> bool,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
 ) {
     if edits.is_empty() {
         return;
     }
-    let before = accepted.len();
+    let kept = accepted.clone();
     accepted.extend_from_slice(edits);
-    if keeps(&replaced(source, accepted)) {
+    accepted.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    if keeps(&replaced(source, accepted), accepted) {
         return;
     }
-    accepted.truncate(before);
+    *accepted = kept;
     if edits.len() > 1 {
         let (a, b) = edits.split_at(edits.len() / 2);
         accept(source, a, accepted, keeps);
@@ -259,6 +276,7 @@ mod tests {
                 ("Copyright", "copy"),
                 ("アンプ", "amp"),
                 ("図", "fig"),
+                ("データベース", "ＤＢ"),
             ]
             .map(|(k, v)| (k.to_string(), vec![v.to_string()])),
         );

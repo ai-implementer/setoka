@@ -606,8 +606,9 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   - **hebesu-cli（bin: hebesu）は `setoka lint` と同じ結果にする**（v0.24 Phase 119）。comrak の拡張は setoka-core の
     `comrak_options` とそろえる（`crates/hebesu-cli/src/text.rs`）。片方の拡張を変えたら、もう片方も直す。
     `crates/hebesu-cli/tests/markdown/` の例を両方のテストが読む
-  - **自動修正は、直した原稿を解析し直して構造が同じときだけ当てる**（`structure` と `apply_edits`。PR #161 のレビュー指摘）。
-    壊れる書き方を 1 つずつ除く方法に戻さない（除外は漏れる）
+  - **自動修正は、直した原稿を解析し直し、構造と文章の場所が同じときだけ当てる**（`Outline` と `apply_edits`。PR #161 のレビュー指摘）。
+    壊れる書き方を 1 つずつ除く方法に戻さない（除外は漏れる）。setoka だけの書き方（図表のキャプションなど、comrak の構文木に
+    出ないもの）を足したら、setoka-core の `Outline` でも見る
 
 ### docs サイトと CI
 

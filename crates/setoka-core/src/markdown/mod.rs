@@ -564,36 +564,103 @@ pub(crate) struct TextSegment {
     pub span: SourceSpan,
 }
 
-/// 原稿の構造（文章の中身を除いたもの）。自動修正の前後で比べ、違えばその修正を当てない。
+/// 原稿の構造と、その中の文章。自動修正の前後で比べ、違えばその修正を当てない。
 ///
 /// 全角を半角にすると、強調が消える（`**100%**ＡＢＣ`）・リストやリンクや HTML のタグになる（`１. 概要`・`[Ａ]`・
 /// `<Ｔ>`）・リンクの定義との対応が切れる（`[ＡＢＣ]`）など、書き方ごとに違う壊れ方をする。書き方を 1 つずつ
-/// 除くと漏れるので、直した結果を解析して確かめる（PR #161 のレビュー指摘）
+/// 除くと漏れるので、直した結果を解析して確かめる。文章の中身も比べるのは、リンクや強調の数が同じまま別の文字へ移る
+/// （`[Ａ] と [Ｂ]` で、リンクが前から後ろへ移る）ことがあるため（PR #161 のレビュー指摘）
 ///
-/// hebesu-cli の `text.rs` と同じ規則にする
-pub(crate) fn structure(source: &str, opts: &MarkdownOptions) -> String {
-    let arena = Arena::new();
-    let root = parse_document(&arena, source, &comrak_options(opts));
-    let lines = line_starts(source);
-    let mut out = String::new();
-    let mut in_text = false;
-    // 文字参照とエスケープの数。`&ａｍｐ;` が文字参照になる・`\(` の `(` だけが置き換わる、を見つける
-    let (mut references, mut escapes) = (0, 0);
-    for node in root.descendants() {
-        let data = node.data.borrow();
-        let NodeValue::Text(text) = &data.value else {
-            // Debug の文字列は、リンク先・コード・HTML・数式・リストの番号などの中身を含む
-            out.push_str(&format!("{}{:?}\n", node.ancestors().count(), data.value));
-            in_text = false;
-            continue;
-        };
-        // 隣り合うテキストの分かれ方は見ない
-        if !in_text {
-            out.push_str("text\n");
-            in_text = true;
+/// hebesu-cli の `text.rs` と同じ規則にする。setoka だけの書き方の図表のキャプション（`Figure: 説明 {#fig:x}`）は、
+/// ここだけで見る（`リスト:` を辞書で直すとキャプションでなくなり、参照が切れる）
+pub(crate) struct Outline {
+    pieces: Vec<Piece>,
+}
+
+enum Piece {
+    /// 構造（文章のほか）
+    Fixed(String),
+    /// 文章の、原文での範囲と中身
+    Text(std::ops::Range<usize>, String),
+}
+
+impl Outline {
+    /// `edits`（文章に当てる予定の置き換え。後ろから順・重ならない）を当てた後の姿。直す前の原稿に予定の
+    /// 置き換えを渡したものと、直した原稿に何も渡さないものが同じなら、構造は変わらず、文章も同じ場所にある
+    pub(crate) fn with(&self, edits: &[(std::ops::Range<usize>, &str)]) -> String {
+        let mut out = String::new();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Fixed(s) => out.push_str(s),
+                Piece::Text(range, raw) => {
+                    let mut planned = raw.clone();
+                    // 後ろから順なので、この範囲に入るものは続けて並んでいる
+                    let first = edits.partition_point(|(r, _)| r.start >= range.end);
+                    for (r, new) in edits[first..]
+                        .iter()
+                        .take_while(|(r, _)| r.start >= range.start)
+                    {
+                        planned.replace_range(r.start - range.start..r.end - range.start, new);
+                    }
+                    out.push_str(&planned);
+                }
+            }
         }
-        if let Some(range) = text_range(text, &data.sourcepos, source, &lines) {
-            let raw = &source[range];
+        out
+    }
+
+    pub(crate) fn new(source: &str, opts: &MarkdownOptions) -> Self {
+        let arena = Arena::new();
+        let root = parse_document(&arena, source, &comrak_options(opts));
+        let lines = line_starts(source);
+        let mut pieces = Vec::new();
+        let mut in_text = false;
+        // 文字参照とエスケープの数。`&ａｍｐ;` が文字参照になる・`\(` の `(` だけが置き換わる、を見つける
+        let (mut references, mut escapes) = (0, 0);
+        // 見出しのアンカーと、ページの中へのリンク。見出しを直すとアンカーが変わり、リンクが切れる
+        let mut anchorizer = Anchorizer::new();
+        let (mut anchors, mut fragments) = (Vec::new(), Vec::new());
+        for node in root.descendants() {
+            let data = node.data.borrow();
+            let NodeValue::Text(text) = &data.value else {
+                // Debug の文字列は、リンク先・コード・HTML・数式・リストの番号などの中身を含む
+                pieces.push(Piece::Fixed(format!(
+                    "\n{}{:?}\n",
+                    node.ancestors().count(),
+                    data.value
+                )));
+                match &data.value {
+                    NodeValue::Heading(_) => {
+                        anchors.push(anchorizer.anchorize(&collect_text(node)))
+                    }
+                    NodeValue::Link(link) => {
+                        if let Some(fragment) = link.url.strip_prefix('#') {
+                            fragments.push(crate::urlpath::percent_decode(fragment));
+                        }
+                    }
+                    NodeValue::Paragraph => {
+                        if let Some(caption) = crossref::parse_caption(&collect_text(node)) {
+                            pieces.push(Piece::Fixed(format!(
+                                "{:?} {:?}\n",
+                                caption.kind, caption.label
+                            )));
+                        }
+                    }
+                    _ => {}
+                }
+                in_text = false;
+                continue;
+            };
+            // 隣り合うテキストの分かれ方は見ない（続けて書く）
+            if !in_text {
+                pieces.push(Piece::Fixed("text:".to_string()));
+                in_text = true;
+            }
+            let Some(range) = text_range(text, &data.sourcepos, source, &lines) else {
+                pieces.push(Piece::Fixed(text.to_string()));
+                continue;
+            };
+            let raw = &source[range.clone()];
             references += raw
                 .match_indices('&')
                 .filter(|&(i, _)| markup_len(&raw[i..]).is_some())
@@ -604,9 +671,15 @@ pub(crate) fn structure(source: &str, opts: &MarkdownOptions) -> String {
                     escapes += 1;
                 }
             }
+            pieces.push(Piece::Text(range, raw.to_string()));
         }
+        let targets: Vec<Option<usize>> = fragments
+            .iter()
+            .map(|f| anchors.iter().position(|a| a == f))
+            .collect();
+        pieces.push(Piece::Fixed(format!("{references} {escapes} {targets:?}")));
+        Self { pieces }
     }
-    out + &format!("{references} {escapes}")
 }
 
 /// テキストノードの、原文での範囲。
@@ -674,7 +747,8 @@ fn prose_ranges(raw: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
 }
 
 /// `raw` の `colon` の位置が `scheme://…` の `:` なら、URL の範囲（`from` より前は見ない）。
-/// 空白・括弧・句読点で終わりとみなす
+/// 空白・`<`・`>`・`"` と、開きの無い閉じ括弧で終わりとみなす。日本語のファイル名は全角の括弧や句読点を含むので、
+/// そこでは終わらない（どこまでが URL か決められないときは、検査しないほうを選ぶ）
 fn url_range(raw: &str, from: usize, colon: usize) -> Option<std::ops::Range<usize>> {
     let rest = raw[colon..].strip_prefix("://")?;
     let scheme = raw[from..colon]
@@ -682,8 +756,24 @@ fn url_range(raw: &str, from: usize, colon: usize) -> Option<std::ops::Range<usi
         .rev()
         .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
         .count();
+    let mut open = Vec::new();
     let end = rest
-        .find(|c: char| c.is_whitespace() || "<>\"「」『』（）、。".contains(c))
+        .find(|c: char| {
+            const PAIRS: [(char, char); 5] = [
+                ('(', ')'),
+                ('（', '）'),
+                ('「', '」'),
+                ('『', '』'),
+                ('[', ']'),
+            ];
+            if PAIRS.iter().any(|p| p.0 == c) {
+                open.push(c);
+            }
+            match PAIRS.iter().find(|p| p.1 == c) {
+                Some(p) => open.pop() != Some(p.0),
+                None => c.is_whitespace() || matches!(c, '<' | '>' | '"'),
+            }
+        })
         .unwrap_or(rest.len());
     (scheme > 0 && end > 0).then_some(colon - scheme..raw.len() - rest.len() + end)
 }

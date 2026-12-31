@@ -1,0 +1,5 @@
+3 fullwidth-alphanumeric API
+7 fullwidth-alphanumeric C
+9 fullwidth-alphanumeric D
+9 term-variant データベース
+9 fullwidth-alphanumeric DB

@@ -95,7 +95,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         .count();
     if cli.fix && kept > 0 {
         note(format!(
-            "うち {kept} 件は、直すと Markdown の構造（強調・リンク・リストなど）が変わるので残しました。手で直してください"
+            "うち {kept} 件は、直すと Markdown の構造（強調・リンク・見出しのアンカーなど）が変わるので残しました。手で直してください"
         ));
     }
     Ok(ExitCode::from(1))

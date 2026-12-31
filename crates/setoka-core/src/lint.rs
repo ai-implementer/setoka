@@ -454,7 +454,7 @@ fn line_span(raw: &str, fm_span: &SourceSpan, idx: usize) -> SourceSpan {
 /// span の列は comrak と同じ 1 始まり・バイト基準（fix 対象ルールの end_col は排他）。
 /// 位置の後ろから適用して前方のオフセットを保ち、範囲が交差する fix は
 /// 先勝ちでスキップする（スキップ分は次の再 lint で再検出される）。直すと Markdown の構造が変わる fix
-/// （[`markdown::structure`]）は当てない。
+/// （[`markdown::Outline`]）は当てない。
 /// 戻り値は (適用後ソース, 適用件数)
 pub(crate) fn apply_fixes(
     source: &str,
@@ -495,9 +495,9 @@ pub(crate) fn apply_fixes(
     if edits.is_empty() {
         return (source.to_string(), 0);
     }
-    let before = markdown::structure(source, opts);
-    apply_edits(source, edits, &|new| {
-        markdown::structure(new, opts) == before
+    let before = markdown::Outline::new(source, opts);
+    apply_edits(source, edits, &|new, edits| {
+        before.with(edits) == markdown::Outline::new(new, opts).with(&[])
     })
 }
 
@@ -506,25 +506,36 @@ type Edit<'a> = (Range<usize>, &'a str);
 
 /// 置き換えを当てる。（当てた後の原文, 当てた数）を返す。
 ///
-/// - 範囲が重なる・隣り合うものは、後ろにあるほうだけを当てる（残りは次の回で見つけ直す。隣り合うものを一緒に
-///   当てると、`サーバｰ` が `サーバーー` になる）
+/// - 範囲が重なる・隣り合うものは、一緒に当てない。後ろにあるほうを先に試し、当てたら残りは次の回で見つけ直す
+///   （隣り合うものを一緒に当てると、`サーバｰ` が `サーバーー` になる）。当てなかったら、隣のものを試す
 /// - 当てると `keeps`（構造が変わらないか）が偽になるものは当てない
 fn apply_edits(
     source: &str,
     mut edits: Vec<Edit>,
-    keeps: &dyn Fn(&str) -> bool,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
 ) -> (String, usize) {
     edits.sort_by_key(|(r, _)| std::cmp::Reverse((r.start, r.end)));
-    let mut limit = usize::MAX;
-    edits.retain(|(r, _)| {
-        let keep = r.end < limit;
-        if keep {
-            limit = r.start;
-        }
-        keep
-    });
-    let mut accepted = Vec::new();
-    accept(source, &edits, &mut accepted, keeps);
+    let mut accepted: Vec<Edit> = Vec::new();
+    while !edits.is_empty() {
+        let mut limit = usize::MAX;
+        let (batch, rest) = edits.into_iter().partition::<Vec<_>, _>(|(r, _)| {
+            let take = r.end < limit;
+            if take {
+                limit = r.start;
+            }
+            take
+        });
+        accept(source, &batch, &mut accepted, keeps);
+        // 当てたものに触れる候補は、次の回で見つけ直す
+        edits = rest
+            .into_iter()
+            .filter(|(r, _)| {
+                accepted
+                    .iter()
+                    .all(|(a, _)| r.end < a.start || a.end < r.start)
+            })
+            .collect();
+    }
     (replaced(source, &accepted), accepted.len())
 }
 
@@ -533,17 +544,18 @@ fn accept<'a>(
     source: &str,
     edits: &[Edit<'a>],
     accepted: &mut Vec<Edit<'a>>,
-    keeps: &dyn Fn(&str) -> bool,
+    keeps: &dyn Fn(&str, &[Edit]) -> bool,
 ) {
     if edits.is_empty() {
         return;
     }
-    let before = accepted.len();
+    let kept = accepted.clone();
     accepted.extend_from_slice(edits);
-    if keeps(&replaced(source, accepted)) {
+    accepted.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    if keeps(&replaced(source, accepted), accepted) {
         return;
     }
-    accepted.truncate(before);
+    *accepted = kept;
     if edits.len() > 1 {
         let (a, b) = edits.split_at(edits.len() / 2);
         accept(source, a, accepted, keeps);
@@ -1303,6 +1315,7 @@ mod tests {
                 ("Copyright", "copy"),
                 ("アンプ", "amp"),
                 ("図", "fig"),
+                ("データベース", "ＤＢ"),
             ]
             .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
             .into(),
@@ -1351,5 +1364,21 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 5, "例が見つからない");
+    }
+
+    /// 図表のキャプションの種別とラベルを保つ（PR #161 のレビュー指摘。`リスト:` を直すとキャプションでなくなり、
+    /// `[](#lst:sample)` が切れていた）
+    #[test]
+    fn キャプションの種別を表す語は直さない() {
+        let options = LintOptions {
+            terms: [("一覧".to_string(), vec!["リスト".to_string()])].into(),
+            ..LintOptions::default()
+        };
+        let opts = MarkdownOptions::default();
+        let source = "# 題\n\nリスト: 例 {#lst:sample}\n\n詳しくは [](#lst:sample) のリスト。\n";
+        let diags = super::lint_page(&page_from(source), &opts, &options).unwrap();
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        let (fixed, n) = super::apply_fixes(source, &diags, &opts);
+        assert_eq!((fixed, n), (source.replace("のリスト", "の一覧"), 1));
     }
 }

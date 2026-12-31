@@ -15,3 +15,12 @@ a@example.comＡＢＣ と Ａhttps://e.com/ＡＢＣ
 ファイルは file:///tmp/ＡＢＣ です。サーバｰの隣
 
 [A]: https://e.com/
+
+参照 [Ｃ] と [Ｄ] で、定義は片方ずつ
+
+比率 **100%**Ａ** と、パスは file:///tmp/報告書（Ａ）、Ｂ.md です
+
+[Ｃ]: https://e.com/c
+[D]: https://e.com/c
+
+選択肢 ｻｰﾊﾞＡ**(重要)**

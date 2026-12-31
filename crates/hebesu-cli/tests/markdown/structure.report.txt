@@ -12,3 +12,8 @@
 13 fullwidth-alphanumeric A
 15 term-variant サーバー
 15 halfwidth-kana ー
+19 fullwidth-alphanumeric C
+19 fullwidth-alphanumeric D
+21 fullwidth-alphanumeric A
+26 halfwidth-kana サーバ
+26 fullwidth-alphanumeric A
