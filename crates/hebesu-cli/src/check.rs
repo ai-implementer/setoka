@@ -99,7 +99,11 @@ fn ranges(doc: &Document) -> Vec<Range<usize>> {
     if is_markdown(doc) {
         text::markdown_ranges(&doc.source)
     } else {
-        text::prose(&doc.source).collect()
+        text::prose(
+            &doc.source,
+            0..doc.source.len(),
+            &text::url_ranges(&doc.source),
+        )
     }
 }
 
@@ -176,11 +180,11 @@ fn apply(doc: &mut Document, findings: &[Finding]) -> usize {
     if edits.is_empty() {
         return 0;
     }
-    let before = is_markdown(doc).then(|| Outline::new(&doc.source));
+    let before = is_markdown(doc).then(|| Outline::new(&doc.source, &doc.target.real));
     let keeps = |new: &str, edits: &[Edit]| {
         before
             .as_ref()
-            .is_none_or(|b| b.with(edits) == Outline::new(new).with(&[]))
+            .is_none_or(|b| b.with(edits) == Outline::new(new, &doc.target.real).with(&[]))
     };
     let (new, applied) = apply_edits(&doc.source, edits, &keeps);
     doc.source = new;

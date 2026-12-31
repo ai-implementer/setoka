@@ -1,1 +1,4 @@
 7 fullwidth-alphanumeric ABC
+9 fullwidth-alphanumeric B
+11 fullwidth-alphanumeric B
+11 fullwidth-alphanumeric B

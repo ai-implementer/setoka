@@ -27,6 +27,8 @@ struct FixOutcome {
     files: BTreeSet<PathBuf>,
     /// 書き換えたラウンドの数（何も直らなかった最後のラウンドは数えない）
     rounds: usize,
+    /// 上限の回数まで直しても、直すものが無くならなかった
+    unstable: bool,
 }
 
 /// 表記ゆれの修正を、直すものが無くなるまで（最大 `max_rounds` 回）繰り返す。
@@ -43,11 +45,21 @@ fn fix_until_stable(
     mut fixable: impl FnMut(&[Page]) -> anyhow::Result<Vec<Diagnostic>>,
     mut write: impl FnMut(&Page, &Path, &str) -> anyhow::Result<()>,
 ) -> anyhow::Result<FixOutcome> {
-    let mut outcome = FixOutcome::default();
+    let mut outcome = FixOutcome {
+        // 上限までに直し終われば、下のループの中で偽にする
+        unstable: true,
+        ..FixOutcome::default()
+    };
     for _ in 0..max_rounds {
         let pages = load()?;
         let diags = fixable(&pages)?;
         let mut applied_this_round = 0usize;
+        // 直すものが無ければ、リンクを調べるために全ページを読まない
+        let linked = match diags.iter().any(|d| d.fix.is_some()) {
+            true => setoka_core::linked_anchors(&pages, opts),
+            false => Default::default(),
+        };
+        let none = BTreeSet::new();
         for (page, src) in setoka_core::source_pages(&pages) {
             let page_diags: Vec<Diagnostic> = diags
                 .iter()
@@ -57,7 +69,12 @@ fn fix_until_stable(
             if page_diags.is_empty() {
                 continue;
             }
-            let (fixed, applied) = setoka_core::apply_fixes(&page.source, &page_diags, opts);
+            let (fixed, applied) = setoka_core::apply_fixes(
+                &page.source,
+                &page_diags,
+                opts,
+                linked.get(&page.rel).unwrap_or(&none),
+            );
             // 適用 0 件（範囲交差で全スキップ等）なら書き込まない（mtime 温存）
             if applied == 0 || fixed == page.source {
                 continue;
@@ -67,6 +84,7 @@ fn fix_until_stable(
             outcome.files.insert(src.to_path_buf());
         }
         if applied_this_round == 0 {
+            outcome.unstable = false;
             break; // 不動点（fix 対象なし or 全て適用不能）
         }
         outcome.applied += applied_this_round;
@@ -159,9 +177,15 @@ pub fn run(cx: &crate::cx::Cx, fix: bool, format: diag::Format) -> anyhow::Resul
     // 候補があるのに残ったものは、直すと構造が変わるので当てなかったもの（`apply_fixes`）
     let kept = diags.iter().filter(|d| d.fix.is_some()).count();
     if fix && kept > 0 {
-        let line = format!(
-            "{kept} 件は、直すと Markdown の構造（強調・リンク・見出しのアンカーなど）が変わるので残しました。手で直してください"
-        );
+        let line = if fixed.unstable {
+            format!(
+                "{MAX_FIX_ROUNDS} 回直しても、直すものが無くなりません（残り {kept} 件）。lint.terms の表記が互いを指していないか確かめてください"
+            )
+        } else {
+            format!(
+                "{kept} 件は、直すと Markdown の構造（強調・リンク・見出しのアンカーなど）が変わるので残しました。手で直してください"
+            )
+        };
         if progress_to_stdout {
             outln!("{line}");
         } else {

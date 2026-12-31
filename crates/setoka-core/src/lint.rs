@@ -23,6 +23,7 @@
 //! `fmt`（setoka-cli の `commands/check.rs`）を報告する。
 //! 全ルールの一覧は `docs/content/reference/rules.md`
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::diagnostics::{DiagBase, Diagnostic};
@@ -460,6 +461,7 @@ pub(crate) fn apply_fixes(
     source: &str,
     diags: &[Diagnostic],
     opts: &MarkdownOptions,
+    linked: &BTreeSet<String>,
 ) -> (String, usize) {
     // 行頭のバイトオフセット（1 始まり行番号 − 1 で引く）。診断の行番号は comrak のもので、CR だけの改行も
     // 1 行と数える。LF だけを数えると、CR の混ざった原稿で別の行を書き換える（PR #161 のレビュー指摘）
@@ -495,9 +497,9 @@ pub(crate) fn apply_fixes(
     if edits.is_empty() {
         return (source.to_string(), 0);
     }
-    let before = markdown::Outline::new(source, opts);
+    let before = markdown::Outline::new(source, opts, linked);
     apply_edits(source, edits, &|new, edits| {
-        before.with(edits) == markdown::Outline::new(new, opts).with(&[])
+        before.with(edits) == markdown::Outline::new(new, opts, linked).with(&[])
     })
 }
 
@@ -574,6 +576,16 @@ fn replaced(source: &str, edits: &[Edit]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// ほかのページからのリンクが無いときの `apply_fixes`
+    fn apply_fixes(
+        source: &str,
+        diags: &[crate::Diagnostic],
+        opts: &MarkdownOptions,
+    ) -> (String, usize) {
+        super::apply_fixes(source, diags, opts, &Default::default())
+    }
+
     use std::fs;
 
     use crate::{DiagBase, LintOptions, MarkdownOptions, Page, build_source_pages};
@@ -1121,7 +1133,7 @@ mod tests {
         };
         let diags =
             super::lint_page(&page_from(source), &MarkdownOptions::default(), &opts).unwrap();
-        let (fixed, n) = super::apply_fixes(source, &diags, &MarkdownOptions::default());
+        let (fixed, n) = apply_fixes(source, &diags, &MarkdownOptions::default());
         assert_eq!(n, 2, "{diags:?}");
         assert_eq!(
             fixed,
@@ -1141,7 +1153,7 @@ mod tests {
         };
         let diags =
             super::lint_page(&page_from(source), &MarkdownOptions::default(), &opts).unwrap();
-        let (fixed, n) = super::apply_fixes(source, &diags, &MarkdownOptions::default());
+        let (fixed, n) = apply_fixes(source, &diags, &MarkdownOptions::default());
         assert_eq!(n, 3, "{diags:?}");
         assert_eq!(fixed, "# t\n\nWeb の データ をサーバーへ。\n");
 
@@ -1166,7 +1178,7 @@ mod tests {
             fix: Some(fix.to_string()),
         };
         // [3,6) を先に適用（後ろ優先）し、交差する [1,4) はスキップ
-        let (fixed, n) = super::apply_fixes(
+        let (fixed, n) = apply_fixes(
             "abcdef",
             &[mk(1, 4, "X"), mk(3, 6, "Y")],
             &MarkdownOptions::default(),
@@ -1175,7 +1187,7 @@ mod tests {
         assert_eq!(fixed, "abYf");
 
         // 同一範囲の重複（term-variant と katakana-choon の二重報告相当）は 1 回だけ
-        let (fixed, n) = super::apply_fixes(
+        let (fixed, n) = apply_fixes(
             "abcdef",
             &[mk(2, 5, "Z"), mk(2, 5, "Z")],
             &MarkdownOptions::default(),
@@ -1277,7 +1289,7 @@ mod tests {
                 let source = format!("# 題\n\n{prefix} 重要な{before}です。\n");
                 let diags = lint(&source);
                 assert_eq!(diags.len(), 1, "{source}: {diags:?}");
-                let (fixed, n) = super::apply_fixes(&source, &diags, &MarkdownOptions::default());
+                let (fixed, n) = apply_fixes(&source, &diags, &MarkdownOptions::default());
                 assert_eq!(n, 1, "{source}");
                 assert_eq!(fixed, source.replace(before, after));
             }
@@ -1296,8 +1308,7 @@ mod tests {
     fn 改行コードが混ざった原稿も正しく直す() {
         for nl in ["\r", "\n", "\r\n"] {
             let source = format!("# 題\n\nabc{nl}&amp; ＡＢＣ\n重要な文章です。\n");
-            let (fixed, n) =
-                super::apply_fixes(&source, &lint(&source), &MarkdownOptions::default());
+            let (fixed, n) = apply_fixes(&source, &lint(&source), &MarkdownOptions::default());
             assert_eq!((fixed, n), (source.replace("ＡＢＣ", "ABC"), 1), "{nl:?}");
         }
     }
@@ -1353,8 +1364,7 @@ mod tests {
             assert_eq!(report, expected.lines().collect::<Vec<_>>(), "{name}");
             let mut fixed = source;
             loop {
-                let (next, n) =
-                    super::apply_fixes(&fixed, &find(&fixed), &MarkdownOptions::default());
+                let (next, n) = apply_fixes(&fixed, &find(&fixed), &MarkdownOptions::default());
                 fixed = next;
                 if n == 0 {
                     break;
@@ -1378,7 +1388,7 @@ mod tests {
         let source = "# 題\n\nリスト: 例 {#lst:sample}\n\n詳しくは [](#lst:sample) のリスト。\n";
         let diags = super::lint_page(&page_from(source), &opts, &options).unwrap();
         assert_eq!(diags.len(), 2, "{diags:?}");
-        let (fixed, n) = super::apply_fixes(source, &diags, &opts);
+        let (fixed, n) = apply_fixes(source, &diags, &opts);
         assert_eq!((fixed, n), (source.replace("のリスト", "の一覧"), 1));
     }
 }

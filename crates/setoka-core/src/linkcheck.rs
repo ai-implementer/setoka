@@ -12,7 +12,7 @@
 //! - アンカーは `Page.toc` の id（本文 HTML と同一の採番）で照合する。
 //!   自前 slugify はしない
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::MarkdownOptions;
@@ -114,6 +114,50 @@ pub(crate) fn check_links(
         diags: out,
         external,
     })
+}
+
+/// 本文のリンクが指しているアンカーを、リンク先のページごとに集める。リンク先の決め方は [`check_one`] と同じ
+pub(crate) fn linked_anchors(
+    pages: &[Page],
+    opts: &MarkdownOptions,
+) -> HashMap<PathBuf, BTreeSet<String>> {
+    let by_rel: HashMap<String, &Page> = pages.iter().map(|p| (rel_to_slash(&p.rel), p)).collect();
+    let by_route: HashMap<&str, &Page> = pages.iter().map(|p| (p.route.as_str(), p)).collect();
+    let mut out: HashMap<PathBuf, BTreeSet<String>> = HashMap::new();
+    for (page, _) in crate::source_pages(pages) {
+        for link in markdown::extract_link_refs(&page.source, opts) {
+            let found = match classify_link(&link.url) {
+                LinkTarget::Fragment(frag) => Some((page, frag)),
+                LinkTarget::Page { path, suffix } => {
+                    let dir = page.rel.parent().map(rel_to_slash).unwrap_or_default();
+                    resolve_relative(&dir, &path)
+                        .and_then(|rel| by_rel.get(&rel).copied())
+                        .zip(LinkTarget::fragment(suffix))
+                }
+                LinkTarget::Absolute { rest, suffix } => {
+                    route_of(&by_route, &percent_decode(rest)).zip(LinkTarget::fragment(suffix))
+                }
+                _ => None,
+            };
+            if let Some((target, frag)) = found {
+                out.entry(target.rel.clone())
+                    .or_default()
+                    .insert(percent_decode(frag));
+            }
+        }
+    }
+    out
+}
+
+/// ルート絶対の参照 → ページ（末尾スラッシュの省略は許容）
+fn route_of<'a>(by_route: &HashMap<&str, &'a Page>, rest: &str) -> Option<&'a Page> {
+    by_route
+        .get(rest)
+        .or_else(|| match rest.ends_with('/') {
+            true => None,
+            false => by_route.get(format!("{rest}/").as_str()),
+        })
+        .copied()
 }
 
 fn check_one(page: &Page, link: &LinkRef, targets: &Targets, out: &mut Vec<Diagnostic>) {
@@ -256,15 +300,7 @@ fn check_absolute(
     {
         return;
     }
-    // ページ route（末尾スラッシュの省略は許容）
-    let target = targets.by_route.get(rest).or_else(|| {
-        if rest.ends_with('/') {
-            None
-        } else {
-            targets.by_route.get(format!("{rest}/").as_str())
-        }
-    });
-    if let Some(target) = target {
+    if let Some(target) = route_of(&targets.by_route, rest) {
         if let Some(frag) = frag
             && !has_anchor(target, frag)
         {

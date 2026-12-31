@@ -1,6 +1,7 @@
 //! 検査する文章を、原文の範囲で取り出す
 
 use std::ops::Range;
+use std::path::Path;
 
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 use comrak::{Anchorizer, Arena, Options, parse_document};
@@ -17,6 +18,7 @@ pub fn markdown_ranges(source: &str) -> Vec<Range<usize>> {
     let arena = Arena::new();
     let root = parse_document(&arena, source, &options());
     let lines = line_starts(source);
+    let urls = url_ranges(source);
     let mut out = Vec::new();
     for node in root.descendants() {
         let data = node.data.borrow();
@@ -24,8 +26,7 @@ pub fn markdown_ranges(source: &str) -> Vec<Range<usize>> {
             && let Some(range) = text_range(text, &data.sourcepos, source, &lines)
             && !in_autolink(node, source, &lines)
         {
-            let start = range.start;
-            out.extend(prose(&source[range]).map(|r| start + r.start..start + r.end));
+            out.extend(prose(source, range, &urls));
         }
     }
     out
@@ -89,7 +90,8 @@ impl Outline {
         out
     }
 
-    pub fn new(source: &str) -> Self {
+    /// `path` はファイルの場所（自分自身への `./a.md#見出し` を見分ける）
+    pub fn new(source: &str, path: &Path) -> Self {
         let arena = Arena::new();
         let root = parse_document(&arena, source, &options());
         let lines = line_starts(source);
@@ -114,7 +116,9 @@ impl Outline {
                         anchors.push(anchorizer.anchorize(&heading_text(node)))
                     }
                     NodeValue::Link(link) => {
-                        if let Some(fragment) = link.url.strip_prefix('#') {
+                        if let Some((to, fragment)) = link.url.split_once('#')
+                            && is_self(to, path)
+                        {
                             fragments.push(percent_decode(fragment));
                         }
                     }
@@ -167,6 +171,24 @@ fn heading_text<'a>(heading: &'a AstNode<'a>) -> String {
         }
     }
     out
+}
+
+/// リンクの `#` より前（`to`）が、`path` のファイル自身を指すか
+fn is_self(to: &str, path: &Path) -> bool {
+    if to.is_empty() {
+        return true;
+    }
+    let mut resolved = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    for part in percent_decode(to).split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                resolved.pop();
+            }
+            name => resolved.push(name),
+        }
+    }
+    !to.starts_with('/') && resolved == path
 }
 
 /// `%XX` を戻す（`#%E6%A6%82` のように書いたリンク）。UTF-8 にならなければ元のまま
@@ -224,59 +246,96 @@ fn byte_range(pos: &Sourcepos, lines: &[usize]) -> Option<Range<usize>> {
     (start <= end).then_some(start..end)
 }
 
-/// 原文から、文字参照（`&amp;`・`&#12469;`）・ラベル（`{#fig:x}`）・URL（`file:///…` など）を除いた範囲
-pub fn prose(raw: &str) -> impl Iterator<Item = Range<usize>> {
+/// 原文の `range` から、文字参照（`&amp;`・`&#12469;`）・ラベル（`{#fig:x}`）・URL（`urls`）を除いた範囲
+pub fn prose(source: &str, range: Range<usize>, urls: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while let Some(at) = raw[i..].find(['&', '{', ':']) {
-        let at = i + at;
-        let skip = match raw[at..].starts_with(':') {
-            true => url_range(raw, start, at),
-            false => markup_len(&raw[at..]).map(|len| at..at + len),
-        };
-        if let Some(skip) = skip {
-            out.push(start..skip.start);
-            start = skip.end;
-            i = start;
+    let mut start = range.start;
+    let mut i = start;
+    let mut urls = urls[urls.partition_point(|u| u.end <= range.start)..]
+        .iter()
+        .peekable();
+    while i < range.end {
+        let skip = if let Some(url) = urls.next_if(|u| u.start <= i) {
+            i..url.end.min(range.end)
         } else {
-            i = at + 1;
-        }
+            // 次の URL か記号まで進む
+            let end = urls.peek().map_or(range.end, |u| u.start.min(range.end));
+            match source[i..end].find(['&', '{']) {
+                None => {
+                    i = end;
+                    continue;
+                }
+                Some(at) => match markup_len(&source[i + at..end]) {
+                    Some(len) => i + at..i + at + len,
+                    None => {
+                        i += at + 1;
+                        continue;
+                    }
+                },
+            }
+        };
+        out.push(start..skip.start);
+        start = skip.end;
+        i = start;
     }
-    out.push(start..raw.len());
-    out.into_iter().filter(|r| !r.is_empty())
+    out.push(start..range.end);
+    out.retain(|r| !r.is_empty());
+    out
 }
 
-/// `raw` の `colon` の位置が `scheme://…` の `:` なら、URL の範囲（`from` より前は見ない）。
-/// 空白・`<`・`>`・`"` と、開きの無い閉じ括弧で終わりとみなす。日本語のファイル名は全角の括弧や句読点を含むので、
-/// そこでは終わらない（どこまでが URL か決められないときは、検査しないほうを選ぶ）
-fn url_range(raw: &str, from: usize, colon: usize) -> Option<Range<usize>> {
-    let rest = raw[colon..].strip_prefix("://")?;
-    let scheme = raw[from..colon]
-        .bytes()
-        .rev()
-        .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
-        .count();
+/// 原文の中の URL（`scheme://` から始まるもの）の範囲。
+///
+/// テキストノードごとではなく原文で探す（`file:///tmp/_archive_/Ａ.md` は、`_archive_` が強調になって
+/// ノードが分かれる。PR #161 のレビュー指摘）。空白・`<`・`>`・`"`・`` ` ``・`|`・`**`・`~~` と、開きの無い閉じ括弧で
+/// 終わりとみなす。日本語のファイル名は全角の括弧や句読点を含むので、そこでは終わらない（どこまでが URL か
+/// 決められないときは、検査しないほうを選ぶ）
+pub fn url_ranges(source: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = source[from..].find("://") {
+        let colon = from + at;
+        let scheme = source[from..colon]
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
+            .count();
+        let body = colon + 3;
+        let end = body + url_len(&source[body..]);
+        if scheme > 0 && end > body {
+            out.push(colon - scheme..end);
+        }
+        from = end;
+    }
+    out
+}
+
+fn url_len(rest: &str) -> usize {
+    const PAIRS: [(char, char); 5] = [
+        ('(', ')'),
+        ('（', '）'),
+        ('「', '」'),
+        ('『', '』'),
+        ('[', ']'),
+    ];
     let mut open = Vec::new();
-    let end = rest
-        .find(|c: char| {
-            const PAIRS: [(char, char); 5] = [
-                ('(', ')'),
-                ('（', '）'),
-                ('「', '」'),
-                ('『', '』'),
-                ('[', ']'),
-            ];
-            if PAIRS.iter().any(|p| p.0 == c) {
-                open.push(c);
+    for (i, c) in rest.char_indices() {
+        if PAIRS.iter().any(|p| p.0 == c) {
+            open.push(c);
+        }
+        let ends = match PAIRS.iter().find(|p| p.1 == c) {
+            Some(p) => open.pop() != Some(p.0),
+            None => {
+                c.is_whitespace()
+                    || matches!(c, '<' | '>' | '"' | '`' | '|')
+                    || rest[i..].starts_with("**")
+                    || rest[i..].starts_with("~~")
             }
-            match PAIRS.iter().find(|p| p.1 == c) {
-                Some(p) => open.pop() != Some(p.0),
-                None => c.is_whitespace() || matches!(c, '<' | '>' | '"'),
-            }
-        })
-        .unwrap_or(rest.len());
-    (scheme > 0 && end > 0).then_some(colon - scheme..raw.len() - rest.len() + end)
+        };
+        if ends {
+            return i;
+        }
+    }
+    rest.len()
 }
 
 /// `text` の先頭が文字参照かラベルなら、その長さ
@@ -357,6 +416,18 @@ mod tests {
                 "{source:?}: {:?}",
                 texts(source)
             );
+        }
+    }
+
+    /// 自分自身への相対リンクだけを見分ける
+    #[test]
+    fn 自分自身へのリンク() {
+        let path = Path::new("/docs/guide/題.md");
+        for to in ["", "題.md", "./題.md", "../guide/題.md", "%E9%A1%8C.md"] {
+            assert!(is_self(to, path), "{to}");
+        }
+        for to in ["b.md", "../題.md", "/題.md", "https://e.com/題.md"] {
+            assert!(!is_self(to, path), "{to}");
         }
     }
 }

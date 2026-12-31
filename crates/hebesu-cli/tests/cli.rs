@@ -231,3 +231,17 @@ fn 標準エラー出力が閉じていても止まらない() {
         .unwrap();
     assert_eq!(status.code(), Some(1));
 }
+
+/// 自分自身への相対リンクが指す見出しは直さない（PR #161 のレビュー指摘）
+#[test]
+fn fix_は自分自身へのリンクが指す見出しを残す() {
+    let source = "# 題\n\n## ＡＰＩ\n\n[見る](./page.md#ａｐｉ)\n";
+    let dir = project(&[
+        ("page.md", source),
+        ("b.md", "## ＡＰＩ\n\n[別](c.md#ａｐｉ)\n"),
+    ]);
+    assert_eq!(hebesu(dir.path(), &["--fix"]).code, Some(1));
+    let read = |rel: &str| std::fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert_eq!(read("page.md"), source);
+    assert_eq!(read("b.md"), "## API\n\n[別](c.md#ａｐｉ)\n");
+}
