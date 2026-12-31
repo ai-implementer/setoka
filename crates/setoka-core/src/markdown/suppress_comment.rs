@@ -5,6 +5,8 @@
 //! （`restore_setoka_syntax`）・照合（`suppress.rs`）が**同じ 1 実装**を共有する
 //! （別々に解釈すると空行判定やマーカー判定が必ずズレる）。
 
+use std::collections::BTreeSet;
+
 /// 対応しているディレクティブ（次の内容行の診断を抑制する）
 pub(crate) const NEXT_LINE_DIRECTIVE: &str = "setoka-lint-disable-next-line";
 
@@ -65,10 +67,38 @@ pub(crate) fn is_suppress_comment_line(line: &str) -> bool {
             .is_some_and(|inner| inner.trim_start().starts_with(DIRECTIVE_PREFIX))
 }
 
-/// 「内容として空の行」判定（空白のみ・blockquote の `>` マーカーのみの行）。
+/// 「内容として空の行」判定（空白のみ・blockquote の `>` マーカーのみの行）。全角空白や U+00A0 だけの行は、
+/// CommonMark と同じく内容のある行とする（整形の前後で抑制の対象がずれないように。v0.24 Phase 120）
 /// 照合の「空行を飛ばした次の内容行」と fmt 復元の空行判定が共有する
 pub(crate) fn is_content_blank(line: &str) -> bool {
-    line.trim_start_matches(['>', ' ', '\t']).trim().is_empty()
+    line.trim_start_matches(['>', ' ', '\t'])
+        .trim_ascii()
+        .is_empty()
+}
+
+/// 抑制コメント（`after` 行で終わる）の対象の行 = 空行とほかの抑制コメントの行を飛ばした、次の内容行。
+///
+/// 整形が足す行も飛ばす（v0.24 Phase 120）: 脚注の定義の先頭だけの行（`[^1]: 本文` は、整形で本文が次の行に移る）と、
+/// 記号の違うリストを分ける `<!-- end list -->`
+pub(crate) fn target_line(
+    lines: &[&str],
+    comment_lines: &BTreeSet<usize>,
+    after: usize,
+) -> Option<usize> {
+    (after + 1..=lines.len()).find(|&n| {
+        let line = lines[n - 1]
+            .trim_start_matches(['>', ' ', '\t'])
+            .trim_ascii_end();
+        // `[^1] の [注]:` のような文は含めない
+        let footnote_head = line
+            .strip_prefix("[^")
+            .and_then(|rest| rest.strip_suffix("]:"))
+            .is_some_and(|label| !label.contains(']'));
+        !comment_lines.contains(&n)
+            && !is_content_blank(lines[n - 1])
+            && !footnote_head
+            && line != "<!-- end list -->"
+    })
 }
 
 #[cfg(test)]
@@ -156,5 +186,6 @@ mod tests {
         assert!(is_content_blank(">"));
         assert!(is_content_blank("> "));
         assert!(!is_content_blank("> 本文"));
+        assert!(!is_content_blank("\u{3000}"));
     }
 }

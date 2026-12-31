@@ -54,17 +54,6 @@ JavaScript を使えない閲覧環境なら、ビルド時に SVG にする `ba
 
     WARN mermaid の構文エラー（クライアント描画へフォールバック。行は図の中の行）: 2 行目: ノード id がありません page=guide/design.md
 
-## 改行が CRLF のファイルに整形差分が出る
-
-`setoka check` は、改行が CRLF のファイルを整形差分（`error[fmt]`）として報告します。
-`setoka fmt` を実行すると LF に揃います（整形を後回しにするなら `setoka check --no-fmt` で
-整形差分の検査だけを外せます）。Windows で編集する場合は、git が改行を変えないよう、
-リポジトリに `.gitattributes` を置いてください:
-
-```text
-*.md text eol=lf
-```
-
 ## 変更が反映されない
 
 `setoka build` は前回の結果を `.setoka/cache/` に残して、変更したページだけを

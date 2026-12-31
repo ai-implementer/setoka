@@ -306,9 +306,8 @@ fn collect_page_comments(source: &str, opts: &MarkdownOptions) -> PageComments {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect();
-                let target_line = (c.span.end_line + 1..=lines.len()).find(|&n| {
-                    !comment_lines.contains(&n) && !suppress_comment::is_content_blank(lines[n - 1])
-                });
+                let target_line =
+                    suppress_comment::target_line(&lines, &comment_lines, c.span.end_line);
                 out.line.push(LineSuppression {
                     rules,
                     target_line,
