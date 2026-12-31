@@ -15,7 +15,7 @@
 //!   二相方式）、訪問スタック `stack`（文書キー＋ポインタ）で循環をガードする。
 //!   循環・未解決・リモート参照・読み込み失敗は本文の外に注記を出すに留める
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
@@ -163,7 +163,21 @@ pub(crate) fn check(
         .map(|o| normalize_rel_path("", o).unwrap_or_else(|_| o.to_string()))
         .unwrap_or_default();
     let docs = load_documents(&main_key, value, root_node(kind), files);
-    let mut failed: Vec<_> = docs.failed.iter().collect();
+    // 途中に `$id` のあるスキーマの中からだけ参照しているファイルは、基準を決められないので報告しない
+    let wanted: HashSet<String> = docs
+        .sites
+        .iter()
+        .filter(|site| !site.rebased)
+        .filter_map(|site| {
+            let (path, _) = split_file_ref(&site.target)?;
+            normalize_rel_path(&parent_dir(&site.doc), &percent_decode(path)).ok()
+        })
+        .collect();
+    let mut failed: Vec<_> = docs
+        .failed
+        .iter()
+        .filter(|(path, _)| wanted.contains(*path))
+        .collect();
     failed.sort_by(|a, b| a.0.cmp(b.0)); // HashMap の順序は不定なので安定させる
     for (path, reason) in failed {
         // reason 側が既にパスを含む（「仕様ファイル X を読めません」）ことがあるので
@@ -206,10 +220,10 @@ fn load_documents(main_key: &str, main: Value, node: Node, files: &dyn SpecFiles
         warnings: Vec::new(),
         sites: Vec::new(),
     };
-    let mut visited = Visited::new();
-    let mut queue = VecDeque::from([(main_key.to_string(), String::new(), node)]);
-    while let Some((doc, pointer, node)) = queue.pop_front() {
-        let sites = refs::collect(&doc, &set.docs[&doc], &pointer, node, &mut visited);
+    let mut visited = Visited::default();
+    let mut queue = VecDeque::from([(main_key.to_string(), String::new(), node, false)]);
+    while let Some((doc, pointer, node, rebased)) = queue.pop_front() {
+        let sites = refs::collect(&doc, &set.docs[&doc], &pointer, node, rebased, &mut visited);
         for site in sites {
             // 正規化に失敗する参照（ルート外等）は描画と検査が同じ分類で扱うので、ここでは読まない
             if let Some((path, _)) = split_file_ref(&site.target)
@@ -222,9 +236,9 @@ fn load_documents(main_key: &str, main: Value, node: Node, files: &dyn SpecFiles
                 pointer,
                 value,
             } = locate(&set, &site.doc, &site.target)
-                && !visited.contains(&refs::visit_key(value, site.node))
+                && !visited.contains(value, site.node, site.rebased)
             {
-                queue.push_back((doc, pointer, site.node));
+                queue.push_back((doc, pointer, site.node, site.rebased));
             }
             set.sites.push(site);
         }
@@ -317,7 +331,7 @@ pub(crate) fn locate<'a>(docs: &'a DocSet, base_doc: &str, r: &str) -> Located<'
         return Located::FailedFile(reason.clone());
     }
     let Some(root) = docs.docs.get(&doc) else {
-        // 読み込みの段階でたどらない場所（途中に `$id` のあるスキーマの中など）の参照
+        // load_documents が、描画で出す参照をすべてたどるため通常来ない
         return Located::FailedFile("参照先を読み込めませんでした".to_string());
     };
     // `$ref` は URI なので、フラグメントを戻してから JSON ポインタとして読む（RFC 6901 の 6 節）。戻す前の

@@ -14,9 +14,10 @@
 //!   `Node` の子が `Node` を指すような再帰の定義は正しい書き方なので報告しない
 //!
 //! `$anchor` を指す参照（`#User`）とリモートの参照は対応していないので見ない。文書の途中に `$id` があるスキーマの
-//! 中も見ない（参照の基準が `$id` のスキーマに変わる）
+//! 中は、参照の基準が `$id` に変わるので報告しない（[`RefSite::rebased`]）。描画は文書を基準に解決するので、
+//! ファイルの読み込みのためにはたどる
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -73,6 +74,7 @@ impl Node {
             (Node::Components, "headers") => (Named, Node::Header),
             (Node::Components, "callbacks") => (Named, Node::Callback),
             (Node::Components, "pathItems") => (Named, Node::PathItem),
+            (Node::Components, "mediaTypes") => (Named, Node::MediaType),
             (Node::Components, "examples" | "links" | "securitySchemes") => (Named, Node::Leaf),
 
             (Node::PathItem, "parameters") => (One, Node::Parameter),
@@ -99,7 +101,11 @@ impl Node {
             (Node::Response | Node::Encoding, "headers") => (Named, Node::Header),
             (Node::Response, "links") => (Named, Node::Leaf),
             (Node::MediaType, "itemSchema") => (One, Node::Schema),
-            (Node::MediaType, "encoding") => (Named, Node::Encoding),
+            // `prefixEncoding`・`itemEncoding` と、Encoding の入れ子は 3.2 から
+            (Node::MediaType | Node::Encoding, "encoding") => (Named, Node::Encoding),
+            (Node::MediaType | Node::Encoding, "prefixEncoding" | "itemEncoding") => {
+                (One, Node::Encoding)
+            }
 
             (
                 Node::Schema,
@@ -137,13 +143,38 @@ pub(crate) struct RefSite {
     pub(crate) target: String,
     /// 指す先の種類（`$ref` を書いた場所の種類と同じ）
     pub(crate) node: Node,
+    /// 途中に `$id` のあるスキーマの中（か、そこの参照だけで届いた所）にある。参照の基準を決められないので、
+    /// 描画のためにファイルは読むが、検査では報告しない（PR #158 のレビュー指摘）
+    pub(crate) rebased: bool,
 }
 
-/// たどった値（アドレスと種類）。同じ値を 2 回たどらない
-pub(crate) type Visited = HashSet<(usize, Node)>;
+/// たどった値（アドレスと種類）と、そのときの `rebased`。同じ値を 2 回たどらない。ただし、報告しない
+/// （`rebased`）たどり方で先に届いた値は、報告するたどり方で届いたらもう 1 回たどる
+#[derive(Default)]
+pub(crate) struct Visited(HashMap<(usize, Node), bool>);
 
-pub(crate) fn visit_key(value: &Value, node: Node) -> (usize, Node) {
-    (std::ptr::from_ref(value).addr(), node)
+impl Visited {
+    pub(crate) fn contains(&self, value: &Value, node: Node, rebased: bool) -> bool {
+        let key = (std::ptr::from_ref(value).addr(), node);
+        self.0.get(&key).is_some_and(|&seen| rebased || !seen)
+    }
+
+    /// 初めて（か、報告するたどり方で初めて）なら記録して `true`
+    fn enter(&mut self, value: &Value, node: Node, rebased: bool) -> bool {
+        let new = !self.contains(value, node, rebased);
+        if new {
+            self.0
+                .insert((std::ptr::from_ref(value).addr(), node), rebased);
+        }
+        new
+    }
+}
+
+/// たどり方。1 つの文書の中で変わらないもの（`doc`）と、集めた結果
+struct Walk<'a> {
+    doc: &'a str,
+    visited: &'a mut Visited,
+    out: Vec<RefSite>,
 }
 
 /// 文書 `doc` の `pointer` の値から、参照を書ける場所をたどって `$ref` を文書順に集める
@@ -152,101 +183,91 @@ pub(crate) fn collect(
     root: &Value,
     pointer: &str,
     node: Node,
+    rebased: bool,
     visited: &mut Visited,
 ) -> Vec<RefSite> {
-    let mut out = Vec::new();
-    if let Some(value) = root.pointer(pointer)
-        && !is_rebased(root, pointer)
-    {
-        let mut path = pointer.to_string();
-        walk(doc, value, &mut path, node, visited, &mut out);
+    let mut walk = Walk {
+        doc,
+        visited,
+        out: Vec::new(),
+    };
+    if let Some(value) = root.pointer(pointer) {
+        let rebased = rebased || is_rebased(root, pointer);
+        walk.value(value, &mut pointer.to_string(), node, rebased);
     }
-    out
+    walk.out
 }
 
-fn walk(
-    doc: &str,
-    value: &Value,
-    path: &mut String,
-    node: Node,
-    visited: &mut Visited,
-    out: &mut Vec<RefSite>,
-) {
-    match value {
-        Value::Object(map) => {
-            if !visited.insert(visit_key(value, node))
-                || (!path.is_empty() && has_id(value) && node == Node::Schema)
-            {
-                return;
-            }
-            if let Some(target) = ref_str(value) {
-                out.push(RefSite {
-                    doc: doc.to_string(),
-                    pointer: path.clone(),
-                    target: target.to_string(),
-                    node,
-                });
-            }
-            // Callback は「式 → Path Item」の表そのもの
-            if node == Node::Callback {
-                each(
-                    doc,
-                    map,
-                    path,
-                    Shape::Patterned,
-                    Node::PathItem,
-                    visited,
-                    out,
-                );
-                return;
-            }
-            for (key, child) in map {
-                let Some((shape, child_node)) = node.child(key) else {
-                    continue;
-                };
-                let len = path.len();
-                push(path, key);
-                match (shape, child) {
-                    (Shape::One, _) => walk(doc, child, path, child_node, visited, out),
-                    (_, Value::Object(names)) => {
-                        each(doc, names, path, shape, child_node, visited, out);
-                    }
-                    _ => {}
+impl Walk<'_> {
+    fn value(&mut self, value: &Value, path: &mut String, node: Node, rebased: bool) {
+        match value {
+            Value::Object(map) => {
+                let rebased =
+                    rebased || (node == Node::Schema && !path.is_empty() && has_id(value));
+                if !self.visited.enter(value, node, rebased) {
+                    return;
                 }
-                path.truncate(len);
+                if let Some(target) = ref_str(value) {
+                    self.out.push(RefSite {
+                        doc: self.doc.to_string(),
+                        pointer: path.clone(),
+                        target: target.to_string(),
+                        node,
+                        rebased,
+                    });
+                }
+                // Callback は「式 → Path Item」の表そのもの
+                if node == Node::Callback {
+                    self.names(map, path, Shape::Patterned, Node::PathItem, rebased);
+                    return;
+                }
+                for (key, child) in map {
+                    let Some((shape, child_node)) = node.child(key) else {
+                        continue;
+                    };
+                    let len = path.len();
+                    push(path, key);
+                    match (shape, child) {
+                        (Shape::One, _) => self.value(child, path, child_node, rebased),
+                        (_, Value::Object(names)) => {
+                            self.names(names, path, shape, child_node, rebased);
+                        }
+                        _ => {}
+                    }
+                    path.truncate(len);
+                }
             }
-        }
-        Value::Array(items) => {
-            for (i, child) in items.iter().enumerate() {
-                let len = path.len();
-                push(path, &i.to_string());
-                walk(doc, child, path, node, visited, out);
-                path.truncate(len);
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    let len = path.len();
+                    push(path, &i.to_string());
+                    self.value(child, path, node, rebased);
+                    path.truncate(len);
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
-}
 
-/// 「名前 → 値」の表の値をそれぞれたどる
-fn each(
-    doc: &str,
-    names: &serde_json::Map<String, Value>,
-    path: &mut String,
-    shape: Shape,
-    node: Node,
-    visited: &mut Visited,
-    out: &mut Vec<RefSite>,
-) {
-    for (name, value) in names {
-        // 拡張と、Callback の表の `$ref`（文字列なので walk は何もしない）は値ではない
-        if matches!(shape, Shape::Patterned) && name.starts_with("x-") {
-            continue;
+    /// 「名前 → 値」の表の値をそれぞれたどる
+    fn names(
+        &mut self,
+        names: &serde_json::Map<String, Value>,
+        path: &mut String,
+        shape: Shape,
+        node: Node,
+        rebased: bool,
+    ) {
+        for (name, value) in names {
+            // 拡張と、Callback の表の `$ref`（文字列なので value は何もしない）は値ではない
+            if matches!(shape, Shape::Patterned) && name.starts_with("x-") {
+                continue;
+            }
+            let len = path.len();
+            push(path, name);
+            self.value(value, path, node, rebased);
+            path.truncate(len);
         }
-        let len = path.len();
-        push(path, name);
-        walk(doc, value, path, node, visited, out);
-        path.truncate(len);
     }
 }
 
@@ -275,7 +296,7 @@ pub(crate) fn check(docs: &DocSet, main_key: &str) -> Vec<Issue> {
     let mut reported: HashSet<(&str, &str)> = HashSet::new();
     let mut settled = HashSet::new();
     let mut issues = Vec::new();
-    for site in &docs.sites {
+    for site in docs.sites.iter().filter(|s| !s.rebased) {
         let message = match locate(docs, &site.doc, &site.target) {
             Located::Unresolved => format!("$ref {} の指す先がありません", site.target),
             // パスの正規化の失敗（基準のディレクトリの外など）。ファイルの読み込みの失敗は
@@ -584,5 +605,71 @@ mod tests {
         assert!(schema(&end).is_empty());
         let looped = source + &format!("  D{n}: {{$ref: \"#/$defs/D0\"}}\n");
         assert_eq!(schema(&looped).len(), 1);
+    }
+
+    /// 途中に `$id` のあるスキーマの中の別ファイルは、描画のために読む（検査では、読めなくても報告しない）
+    #[test]
+    fn 途中の_id_の中の別ファイルも描画する() {
+        let files = MapFiles(HashMap::from([
+            (
+                "common.json",
+                "{\"type\": \"object\", \"properties\": {\"user_name\": {\"$ref\": \"deep.json\"}}}",
+            ),
+            (
+                "deep.json",
+                "{\"type\": \"string\", \"description\": \"奥の説明\"}",
+            ),
+        ]));
+        let source = "type: object\nproperties:\n  user: {$id: part.json, $ref: common.json}\n";
+        assert!(messages(SpecKind::JsonSchema, source, &files).is_empty());
+        let html = crate::render(SpecKind::JsonSchema, source, None, &files).html;
+        assert!(
+            html.contains("user_name") && html.contains("奥の説明"),
+            "{html}"
+        );
+        assert!(!html.contains("読み込み失敗"), "{html}");
+
+        // 基準を決められないので、読めなくても検査では報告しない
+        assert!(messages(SpecKind::JsonSchema, source, &NoFiles).is_empty());
+        // ほかの場所からも参照していれば報告する（`$id` の中が先でも後でも）
+        for source in [
+            format!("{source}  other: {{$ref: common.json}}\n"),
+            "properties:\n  other: {$ref: common.json}\n  user: {$id: part.json, $ref: common.json}\n".to_string(),
+        ] {
+            assert_eq!(messages(SpecKind::JsonSchema, &source, &NoFiles).len(), 1, "{source}");
+        }
+        let broken = MapFiles(HashMap::from([("common.json", "{\"$ref\": \"#/None\"}")]));
+        assert!(messages(SpecKind::JsonSchema, source, &broken).is_empty());
+        let both = format!("{source}  other: {{$ref: common.json}}\n");
+        assert_eq!(messages(SpecKind::JsonSchema, &both, &broken).len(), 1);
+    }
+
+    /// OpenAPI 3.2 で増えた場所
+    #[test]
+    fn openapi_3_2_の場所も見る() {
+        let header = "headers: {X: {$ref: \"#/components/headers/None\"}}";
+        for media in [
+            format!("encoding: {{a: {{{header}}}}}"),
+            format!("itemEncoding: {{{header}}}"),
+            format!("prefixEncoding: [{{{header}}}]"),
+            format!("encoding: {{a: {{encoding: {{b: {{{header}}}}}}}}}"),
+            format!("itemEncoding: {{itemEncoding: {{{header}}}}}"),
+            format!("itemEncoding: {{prefixEncoding: [{{{header}}}]}}"),
+            "schema: {$ref: \"#/components/schemas/None\"}".to_string(),
+            "itemSchema: {$ref: \"#/components/schemas/None\"}".to_string(),
+        ] {
+            for body in [
+                format!("components: {{mediaTypes: {{M: {{{media}}}}}}}\n"),
+                format!(
+                    "components: {{responses: {{R: {{content: {{multipart/mixed: {{{media}}}}}}}}}}}\n"
+                ),
+            ] {
+                assert_eq!(openapi(&body).len(), 1, "{body}");
+            }
+        }
+        assert_eq!(
+            openapi("components: {responses: {R: {content: {a/b: {$ref: \"#/components/mediaTypes/None\"}}}}}\n").len(),
+            1
+        );
     }
 }

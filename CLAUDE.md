@@ -212,7 +212,8 @@ setoka-index はページ抽出とファイル I/O だけの薄い呼び出し�
   - 文書の中の `$ref` の指す先は `locate`（amanatsu の `render.rs`）だけが引く（描画と、検査の `refs.rs` が共有。v0.24
     Phase 118）。どこの `$ref` を参照とみなすかは `refs.rs` の `Node::child` の表だけが決め、ファイルの読み込みと検査が共有する
     （例や既定値・`x-` の拡張・知らないキーの中はデータ）。描画で新しいキーの下のスキーマを出すときは、この表にも足す
-    （足さないと、その下の別ファイルが読まれない）。`spec-error` は抑制できないので、`$anchor`・途中の `$id` も報告しない
+    （足さないと、その下の別ファイルが読まれない）。`spec-error` は抑制できないので、`$anchor`・途中の `$id` の中も報告しない（`$id` の中の
+    別ファイルは、描画のために読む）
   - **フェンスの中身の検査は `collect_rendered_fences` を通す**（Mermaid・API 仕様）。原稿だけを `extract_fence_blocks` で見ると、
     取り込んだ Markdown 断片の中のフェンスが漏れる（PR #156 のレビュー指摘）
 - **エイリアス** — `aliases.rs`（render と check）
