@@ -36,6 +36,12 @@ IGNORE=(
   # 組み立てるときの文字列 sourceURL・with(obj) も出てこない）。mermaid が es-toolkit 1.53.1 以降を束ねた版か、
   # es-toolkit を含まない版に上げたら外れる。ほかの版の mermaid に上げたら、template が入っていないかを確かめ直す
   "GHSA-mc5p-3gj7-h877 es-toolkit@1.45.1"
+  # js-yaml の load で、別名（*x）を並べた配列をキーにすると、つないだ文字列が入力の大きさの 2 乗で膨らみ、メモリを
+  # 使い切って止まる不具合（修正は 4.3.3。12-31 に確認）。mermaid は図の frontmatter などを js-yaml で読むので、同梱の
+  # mermaid.min.js でも起きる（約 44 KB の図で約 78 MB を使った）。ただし起こせるのは図のソースを書く人だけで、図の
+  # ソースは SECURITY.md で信頼する前提のもの。起きることも、その図を開いた読者のブラウザのタブが止まるだけで、
+  # コードの実行や情報の流出は無い。12 系の最新は 12.4.1 のまま。mermaid が js-yaml 4.3.3 以降を束ねた版を出したら上げる
+  "GHSA-2xrw-5p2q-h55j js-yaml@4.3.2"
 )
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
