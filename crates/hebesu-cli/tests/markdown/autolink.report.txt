@@ -3,3 +3,13 @@
 11 fullwidth-alphanumeric B
 11 fullwidth-alphanumeric B
 13 fullwidth-alphanumeric B
+15 fullwidth-alphanumeric B
+15 fullwidth-alphanumeric B
+17 fullwidth-alphanumeric B
+17 fullwidth-alphanumeric B
+17 fullwidth-alphanumeric AB
+17 fullwidth-alphanumeric B
+19 fullwidth-alphanumeric B
+19 fullwidth-alphanumeric B
+22 fullwidth-alphanumeric B
+24 fullwidth-alphanumeric B

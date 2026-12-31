@@ -535,7 +535,7 @@ pub(crate) fn extract_text_spans(source: &str, opts: &MarkdownOptions) -> Vec<Te
     let arena = Arena::new();
     let root = parse_document(&arena, source, &comrak_options(opts));
     let lines = line_starts(source);
-    let urls = url_ranges(source);
+    let urls = url_ranges(source, &decorated(root, source, &lines));
     let mut out = Vec::new();
     for node in root.descendants() {
         let data = node.data.borrow();
@@ -769,14 +769,54 @@ fn prose_ranges(
     out
 }
 
+/// `**`・`~~` で囲まれた中身の、原文での範囲（始まり → 終わり）。
+///
+/// 記号の並びではなく comrak の構文木で決める（`**対象**s3://bucket/**-Ａ.csv` の URL の前の `**` は、開きではなく閉じ。
+/// PR #161 のレビュー指摘）。`**s3://bucket/**/Ａ.csv` や `**s3://bucket/**-Ａ.csv` のように、閉じの後ろへパスが続いて
+/// 見えるものは除く（同じ行に `**` を含む URL がほかにもあると、対応がずれてこう読まれる）
+fn decorated<'a>(
+    root: &'a AstNode<'a>,
+    source: &str,
+    lines: &[usize],
+) -> std::collections::BTreeMap<usize, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let mark = match data.value {
+            NodeValue::Strong(_) => "**",
+            NodeValue::Strikethrough(_) => "~~",
+            _ => continue,
+        };
+        if let Some(range) = byte_range(&data.sourcepos, lines)
+            && let Some(raw) = source.get(range.clone())
+            && raw.len() >= mark.len() * 2
+            && raw.starts_with(mark)
+            && raw.ends_with(mark)
+        {
+            let inner = range.start + mark.len()..range.end - mark.len();
+            let after = source[range.end..].chars().next();
+            let in_path = after == Some('/')
+                || source[inner.clone()].ends_with('/')
+                    && after.is_some_and(|c| c.is_ascii_graphic());
+            if !in_path {
+                out.insert(inner.start, inner.end);
+            }
+        }
+    }
+    out
+}
+
 /// 原文の中の URL（`scheme://` から始まるもの）の範囲。
 ///
 /// テキストノードごとではなく原文で探す（`file:///tmp/_archive_/Ａ.md` は、`_archive_` が強調になって
 /// ノードが分かれる。PR #161 のレビュー指摘）。空白・`<`・`>`・`"`・`` ` ``・`|` と、開きの無い閉じ括弧で終わりとみなす。
 /// 日本語のファイル名は全角の括弧や句読点を含むので、そこでは終わらない（どこまでが URL か決められないときは、
-/// 検査しないほうを選ぶ）。`**`・`~~` は URL の中にもある（`s3://b/**/a`・`~~old`）ので、Markdown で URL のすぐ前に同じ
-/// 記号があり、後ろに `/` が続かないときだけ、装飾の閉じとみなす
-fn url_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+/// 検査しないほうを選ぶ）。`**`・`~~` は URL の中にもある（`s3://b/**/a`・`~~old`）ので、URL のすぐ前から始まる装飾
+/// （`decorated`）の閉じだけで終わる
+fn url_ranges(
+    source: &str,
+    decorated: &std::collections::BTreeMap<usize, usize>,
+) -> Vec<std::ops::Range<usize>> {
     let mut out: Vec<std::ops::Range<usize>> = Vec::new();
     let mut from = 0;
     while let Some(at) = source[from..].find("://") {
@@ -787,10 +827,11 @@ fn url_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
             .take_while(|b| b.is_ascii_alphanumeric() || b"+-.".contains(b))
             .count();
         let body = colon + 3;
-        let closer = ["**", "~~"]
-            .into_iter()
-            .find(|m| source[..colon - scheme].ends_with(m));
-        let end = body + url_len(&source[body..], closer);
+        // URL のすぐ前から始まる装飾があれば、その閉じまで
+        let limit = decorated
+            .get(&(colon - scheme))
+            .map_or(source.len(), |&end| end.max(body));
+        let end = body + url_len(&source[body..limit]);
         if scheme > 0 && end > body {
             out.push(colon - scheme..end);
         }
@@ -799,7 +840,7 @@ fn url_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-fn url_len(rest: &str, closer: Option<&str>) -> usize {
+fn url_len(rest: &str) -> usize {
     const PAIRS: [(char, char); 5] = [
         ('(', ')'),
         ('（', '）'),
@@ -814,13 +855,7 @@ fn url_len(rest: &str, closer: Option<&str>) -> usize {
         }
         let ends = match PAIRS.iter().find(|p| p.1 == c) {
             Some(p) => open.pop() != Some(p.0),
-            None => {
-                c.is_whitespace()
-                    || matches!(c, '<' | '>' | '"' | '`' | '|')
-                    || closer
-                        .and_then(|m| rest[i..].strip_prefix(m))
-                        .is_some_and(|after| !after.starts_with('/'))
-            }
+            None => c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`' | '|'),
         };
         if ends {
             return i;

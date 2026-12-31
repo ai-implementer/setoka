@@ -102,7 +102,7 @@ fn ranges(doc: &Document) -> Vec<Range<usize>> {
         text::prose(
             &doc.source,
             0..doc.source.len(),
-            &text::url_ranges(&doc.source, false),
+            &text::url_ranges(&doc.source, &Default::default()),
         )
     }
 }
