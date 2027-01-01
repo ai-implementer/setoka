@@ -12,7 +12,8 @@
 #                    依存 crate（配布する 4 ターゲット）・two-face と syntect の同梱データ・
 #                    バイナリに埋め込んだ上の 2 つの通知をまとめる
 #   check            licenses/ に置いた記録が Cargo.lock の版と、検索 wasm の通知が wasm の依存と
-#                    合っているか、使ってよいライセンスの一覧が about.toml と deny.toml で同じか
+#                    合っているか、使ってよいライセンスの一覧が about.toml と deny.toml で同じか、
+#                    vendor の通知とモデルの節が元のファイルと全文で同じか
 #                    （CI が呼ぶ）
 #
 # vendor と wasm の生成物はコミットする（バイナリに埋め込むため。build の既定経路に
@@ -125,6 +126,30 @@ check_wasm_notice() {
   fi
 }
 
+# 手元のファイルだけで組み立てる部分が、コミットした通知と全文で一致するか（v0.24 Phase 121。PR #165 のレビュー
+# 指摘）。上の照合は crate の名前と版しか見ないので、著作権表示の節が抜けても通っていた。crate のライセンスの
+# 本文は cargo-about が要るので、ここでは比べない
+check_notice_text() {
+  local vendor="$ROOT/crates/setoka-theme/assets/static/vendor/THIRD-PARTY-LICENSES.txt"
+  local wasm="$ROOT/crates/setoka-index/assets/search/THIRD-PARTY-LICENSES.txt"
+  local expected
+  # 末尾の改行が落ちないように目印を足して受け取る。`$()` の中で失敗すれば set -e で止まる
+  expected="$(vendor_body && echo x)"
+  if ! cmp -s <(printf '%s' "${expected%x}") "$vendor"; then
+    echo "$vendor が crates/setoka-theme/licenses/ の記録と違います。" >&2
+    echo "scripts/third-party-licenses.sh vendor で作り直してください" >&2
+    exit 1
+  fi
+  expected="$(model_section && echo x)"
+  expected="${expected%x}"
+  # モデルの節は通知の末尾にある
+  if ! cmp -s <(printf '%s' "$expected") <(tail -c "$(printf '%s' "$expected" | wc -c | tr -d ' ')" "$wasm"); then
+    echo "$wasm の分かち書きモデルの節が crates/mikan/assets/model/ と違います。" >&2
+    echo "scripts/third-party-licenses.sh wasm で作り直してください" >&2
+    exit 1
+  fi
+}
+
 require_about() {
   local got
   got="$(cargo about --version 2>/dev/null | awk '{print $2}')" || true
@@ -197,41 +222,52 @@ def line: "  - \(.name) \(.version)" + (if .repository then "（\(.repository)�
       + "\n" + dash + "\n\n" + $s.text + "\n" )
 '
 
-vendor_notice() {
-  local out="$ROOT/crates/setoka-theme/assets/static/vendor/THIRD-PARTY-LICENSES.txt"
-  NEW_FILE="$out.new"
+# テーマの vendor 資産の通知の中身（`vendor` が書き、`check` が照合する）
+vendor_body() {
   local parts="$ROOT/crates/setoka-theme/licenses"
   local part
   for part in mermaid katex; do
-    if [ ! -f "$parts/$part.txt" ]; then
+    if [ ! -s "$parts/$part.txt" ]; then
       echo "$parts/$part.txt がありません。scripts/vendor-$part.sh を実行してください" >&2
       exit 1
     fi
   done
-  {
-    echo "setoka が利用者のサイトへ配る第三者の資産（_assets/vendor/）のライセンス表記"
-    echo
-    echo "- mermaid.min.js（図のブラウザ描画）と、mermaid が束ねている npm パッケージ"
-    echo "- katex/（数式のブラウザ描画。JS・CSS・フォント）"
-    echo
-    echo "生成: scripts/vendor-mermaid.sh・scripts/vendor-katex.sh・scripts/third-party-licenses.sh"
-    echo
-    echo "$RULE"
-    echo
-    cat "$parts/mermaid.txt"
-    echo
-    echo "$RULE"
-    echo
-    cat "$parts/katex.txt"
-  } > "$out.new"
+  echo "setoka が利用者のサイトへ配る第三者の資産（_assets/vendor/）のライセンス表記"
+  echo
+  echo "- mermaid.min.js（図のブラウザ描画）と、mermaid が束ねている npm パッケージ"
+  echo "- katex/（数式のブラウザ描画。JS・CSS・フォント）"
+  echo
+  echo "生成: scripts/vendor-mermaid.sh・scripts/vendor-katex.sh・scripts/third-party-licenses.sh"
+  echo
+  echo "$RULE"
+  echo
+  cat "$parts/mermaid.txt"
+  echo
+  echo "$RULE"
+  echo
+  cat "$parts/katex.txt"
+}
+
+vendor_notice() {
+  local out="$ROOT/crates/setoka-theme/assets/static/vendor/THIRD-PARTY-LICENSES.txt"
+  NEW_FILE="$out.new"
+  vendor_body > "$out.new"
   check_placeholders "$(cat "$out.new")" "$out"
   mv "$out.new" "$out"
   NEW_FILE=""
   echo "notice: $out"
 }
 
+# 分かち書きモデルの節（`wasm` が通知の末尾に書き、`check` が照合する）
 model_section() {
   local model="$ROOT/crates/mikan/assets/model"
+  local part
+  for part in LICENSE LICENSE-MIT LICENSE-APACHE; do
+    if [ ! -s "$model/$part" ]; then
+      echo "$model/$part がありません。scripts/vendor-vaporetto-model.sh を実行してください" >&2
+      exit 1
+    fi
+  done
   echo "$RULE"
   echo "分かち書きモデル（_search/model.zst）"
   echo
@@ -336,6 +372,7 @@ case "${1:-}" in
     check_pins
     check_license_lists
     check_wasm_notice
+    check_notice_text
     echo "licenses/ の記録・許可するライセンスの一覧・検索 wasm の通知は今の依存と一致しています"
     ;;
   *) usage ;;
