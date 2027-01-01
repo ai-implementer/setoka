@@ -7,9 +7,9 @@ setoka の開発計画（今の版の Phase・候補）と、これまでの版�
 
 ## 現在: v0.24 まで公開済み
 
-crates.io で公開済みなのは kabosu 0.2.1 / tankan 0.2.3 / mikan 0.4.0 / shikuwasa・amanatsu・jabara 0.2.0 / hebesu・kunenbo 0.1.0。
-v0.24 で版を上げた tankan 0.2.4・amanatsu 0.3.0・mikan 0.4.1・kunenbo 0.1.1 と、新しい hebesu-cli 0.1.0 の公開はまだ（setoka の
-リリースとは非同期。kunenbo を hebesu-cli より先に公開する。手順は `publish-crate` スキル）。v0.24 の計画と各 Phase の記録は
+**v0.24.0 まで公開済み**（2027-01-01）。crates.io で公開済みなのは tankan 0.2.4 / mikan 0.4.1 / kabosu 0.2.1 / amanatsu 0.3.0 /
+shikuwasa・jabara 0.2.0 / kunenbo 0.1.1 / hebesu・hebesu-cli 0.1.0（setoka のリリースとは非同期。手順は `publish-crate` スキル。v0.24 で
+版を上げた 4 つと新しい hebesu-cli は 2027-01-01 に公開した）。v0.24 の計画と各 Phase の記録は
 ROADMAP-history.md の「完了済み: v0.24（Phase 116〜121）の内訳」。
 
 次の **v0.25** は未策定。候補は下の「今後の候補」。v0.24 の計画で v0.25 の候補に回したのは、ci.yml のシェルの e2e を Windows でも
