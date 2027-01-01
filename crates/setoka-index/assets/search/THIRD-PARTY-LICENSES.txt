@@ -293,7 +293,7 @@ SOFTWARE.
 MIT License（MIT）
 
 この本文で配布されている crate:
-  - mikan 0.4.0（https://github.com/ai-implementer/setoka）
+  - mikan 0.4.1（https://github.com/ai-implementer/setoka）
 --------------------------------------------------------------------------------
 
 MIT License
@@ -323,18 +323,18 @@ SOFTWARE.
 MIT License（MIT）
 
 この本文で配布されている crate:
-  - mikan 0.4.0（https://github.com/ai-implementer/setoka）
+  - mikan 0.4.1（https://github.com/ai-implementer/setoka）
   - daachorse 5.1.0（https://github.com/daac-tools/daachorse）
   - itoa 1.0.19（https://github.com/dtolnay/itoa）
-  - proc-macro2 1.0.107（https://github.com/dtolnay/proc-macro2）
+  - proc-macro2 1.0.113（https://github.com/dtolnay/proc-macro2）
   - quote 1.0.47（https://github.com/dtolnay/quote）
   - serde 1.0.230（https://github.com/serde-rs/serde）
   - serde_core 1.0.230（https://github.com/serde-rs/serde）
   - serde_derive 1.0.230（https://github.com/serde-rs/serde）
-  - serde_json 1.0.157（https://github.com/serde-rs/json）
-  - syn 3.0.10（https://github.com/dtolnay/syn）
-  - thiserror-impl 2.0.21（https://github.com/dtolnay/thiserror）
-  - thiserror 2.0.21（https://github.com/dtolnay/thiserror）
+  - serde_json 1.0.158（https://github.com/serde-rs/json）
+  - syn 3.0.14（https://github.com/dtolnay/syn）
+  - thiserror-impl 2.0.28（https://github.com/dtolnay/thiserror）
+  - thiserror 2.0.28（https://github.com/dtolnay/thiserror）
   - unicode-ident 1.0.27（https://github.com/dtolnay/unicode-ident）
   - zmij 1.0.23（https://github.com/dtolnay/zmij）
 --------------------------------------------------------------------------------
@@ -587,6 +587,18 @@ DEALINGS IN THE SOFTWARE.
 vaporetto の学習済みモデル bccwj-suw_c1.0（https://github.com/daac-tools/vaporetto
 の v0.7.0 のリリースに添付）。ライセンスは MIT OR Apache-2.0 で、配布元のアーカイブに同梱の本文を以下に載せる。
 ================================================================================
+
+--- LICENSE ---
+
+Copyright 2022, LegalForce, Inc.
+Copyright 2023, LegalOn Technologies, Inc.
+
+Licensed under either of
+
+* Apache License, Version 2.0 (LICENSE-APACHE or http://www.apache.org/licenses/LICENSE-2.0)
+* MIT license (LICENSE-MIT or http://opensource.org/licenses/MIT)
+
+at your option.
 
 --- LICENSE-MIT ---
 

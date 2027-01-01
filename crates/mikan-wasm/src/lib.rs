@@ -9,7 +9,7 @@
 //! 1. manifest.json / terms.fst / model.zst を fetch（OPFS キャッシュ経由）して
 //!    [`MikanSearch`] を構築
 //! 2. `needed_shards(query)` → 未取得シャードを fetch → `load_shard`
-//! 3. `search(query, limit)` → 上位ヒットの fragment/<docId>.json を fetch して描画
+//! 3. `search(query, limit)` → 上位ヒットの `fragment/<docId>.json` を fetch して描画
 //!
 //! ビルドは `scripts/build-search-wasm.sh`（wasm-bindgen-cli + wasm-opt を直接叩き、
 //! `js/` の手書き JS も同じ vendor 先へコピーする。rustwasm org サンセットのため
@@ -108,7 +108,7 @@ impl MikanSearch {
 
     /// text からクエリ一致箇所周辺の抜粋断片（JSON）を返す:
     /// `[{"text":"…文脈 ","mark":false},{"text":"検索","mark":true},…]`。
-    /// mark = true の断片を <mark> で描画する（一致判定・正規化はエンジンと同一）
+    /// mark = true の断片を `<mark>` で描画する（一致判定・正規化はエンジンと同一）
     pub fn excerpt(&self, text: &str, query: &str, max_chars: usize) -> String {
         serde_json::to_string(&self.inner.excerpt(text, query, max_chars))
             .unwrap_or_else(|_| "[]".into())

@@ -24,6 +24,16 @@ fn format_str(source: &str) -> String {
     .unwrap()
 }
 
+/// 整形で変わらないこと。整形を見送っても原稿のまま返る（v0.24 Phase 120）ので、必ず変わる行を足して、見送っていない
+/// ことも確かめる（comrak 1.5.0 が日本語の強調を壊すのに、テストが通っていた。v0.24 Phase 121）
+fn assert_kept(src: &str) {
+    assert_eq!(format_str(src), src);
+    assert_eq!(
+        format_str(&format!("{src}\n***\n")),
+        format!("{src}\n-----\n")
+    );
+}
+
 const SAMPLE: &str = r#"---
 # コメント行も温存される
 title: "引用符 付きタイトル"
@@ -186,7 +196,7 @@ fn 日本語の約物に隣接した強調は整形で変わらない() {
                 日本語**English**日本語。\n\n\
                 「**引用**」です。\n";
     let src = format!("---\ntitle: 強調\n---\n\n{body}");
-    assert_eq!(format_str(&src), src);
+    assert_kept(&src);
 }
 
 #[test]
@@ -209,9 +219,7 @@ fn 脚注のラベル_複数行の数式_情報文字列は整形で変わらな
                 ```rust title=\"A & B\"\nfn a() {}\n```\n\n\
                 [^$100]:\n    説明\n";
     let src = format!("---\ntitle: t\n---\n\n{body}");
-    let once = format_str(&src);
-    assert_eq!(once, src);
-    assert_eq!(format_str(&once), once, "format(format(x)) == format(x)");
+    assert_kept(&src);
 }
 
 /// comrak 1.2 の整形が 1 回で正規形にならない原稿でも、`setoka fmt` の結果は 1 回で安定する（PR #134 の

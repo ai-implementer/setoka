@@ -94,7 +94,9 @@ PR のブランチを取ってきて、落ちた検査ごとに直してから�
   `cjk_friendly_emphasis` を見ず、`setoka fmt` が日本語の原稿を壊す（`これは**「重要」**です` →
   `これ&#12399;**「重要」**&#12391;す`）。上げるときは Cargo.toml の `=1.2.0` を直し、setoka-core の `format_test` の
   `日本語の約物に隣接した強調は整形で変わらない`・`脚注のラベル_複数行の数式_情報文字列は整形で変わらない` と、
-  docs・雛形のサイトの `setoka fmt --check` が通るかを見る。通ったら dependabot.yml の ignore を外す
+  `format_corpus`（docs・雛形の原稿と、作った原稿）が通るかを見る。通ったら dependabot.yml の ignore を外す。
+  1.5.0 も同じように日本語の原稿を壊す（12-31 に確かめた。v0.24 Phase 121）。`setoka fmt` は壊れる整形を見送って原稿の
+  まま返す（v0.24 Phase 120）ので、`setoka fmt --check` が通っても判断できない（警告が出ていないかも見る）
 - **cargo-deny・cargo-about** — cargo-deny は action の版、cargo-about は
   `scripts/third-party-licenses.sh` の `ABOUT_VERSION`。上げたら生成物の差分を確かめる
 

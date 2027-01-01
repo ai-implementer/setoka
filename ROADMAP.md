@@ -57,8 +57,10 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
 ### 解除の条件（v0.23 から持ち越した固定と除外）
 
 - **comrak の `=1.2.0`**: 上流の新しい版で、Phase 120 の整形のコーパステスト（冪等と HTML の同一）と、setoka-core の
-  `format_test` の日本語の強調・脚注のラベル・複数行の数式・情報文字列のテストが通ったら上げる。確かめるのは 121 の
-  `cargo update` の時（dependabot の ignore を外すかもそこで決める）
+  `format_test` の日本語の強調・脚注のラベル・複数行の数式・情報文字列のテストが通ったら上げる
+  - 12-31 に確かめた結果（121）: 1.5.0（12-28）も満たしていない。日本語の強調の前後の文字を数値文字参照に変える。Phase 120 で
+    「壊れる整形はせずに原稿のまま返す」ようにしたため、日本語の強調のテストが 1.5.0 でも通ってしまっていたので、整形を見送ったら
+    落ちるように直した
 - **DOMPurify の勧告 2 件の除外**（`scripts/vendor-advisories.sh`）: mermaid が DOMPurify 3.4.18 以降を中に入れた版を出したら
   mermaid を上げて外す。**deps.yml の週次の実行では気付けない**（今同梱している版を勧告と照合するだけで、mermaid の新しい版は
   見ない）ので、121 で手で確かめる: `npm view mermaid versions` で新しい版を見て、その版の tarball の
@@ -312,7 +314,13 @@ v0.23 の作業で残った点（モデルの著作権表示・`cargo doc` の�
   - `cargo update`（範囲内）。Unicode のデータを持つ依存が上がったら `CACHE_FORMAT_VERSION` を上げる（dependency-update
     スキル）。comrak と DOMPurify の解除の条件（上）を確かめる
   - 検索 wasm と通知を作り直す（1 回）。mikan を 0.4.1 にする
-- 判断点: mikan の版（0.4.1）/ comrak を上げるか（解除の条件を満たしたとき）
+- 判断点（12-31 にユーザが確定）: mikan は 0.4.1 / comrak は 1.2.0 のまま
+- 結果
+  - 分かち書きモデルの著作権者（配布元の `LICENSE`）を、mikan の crate と `_search/THIRD-PARTY-LICENSES.txt` に載せた
+  - rustdoc の警告 15 件を直し、ci.yml の `rustdoc` で検査する
+  - `cargo update` は範囲内の 24 件。Unicode のデータを持つ依存は上がらず、`CACHE_FORMAT_VERSION` は 39 のまま
+  - 検索 wasm を作り直した（rustc 1.101.0。1,449 バイト増えた）。docs の検索の結果は前と同じ
+  - comrak 1.5.0 と mermaid（12 系は 12.4.1 のまま）は、解除の条件を満たしていない
 - 非互換と注意: なし（通知と wasm だけ。依存の更新で出力が変われば書く）
 - 工数: 小〜中
 

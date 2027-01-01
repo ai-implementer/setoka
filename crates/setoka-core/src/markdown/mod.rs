@@ -381,7 +381,7 @@ fn restore_line(text: &str) -> String {
 }
 
 /// 本文を HTML 化する（コードブロック差し替え・URL 書き換えつき）
-/// [`render_body_html`] の結果
+/// `render_body_html` の結果
 pub struct RenderedBody {
     /// 本文 HTML
     pub html: String,
@@ -1688,7 +1688,7 @@ pub fn render_inline_markdown(
 
 /// fenced コードブロックを本文つきで列挙する。comrak を触るのはこのモジュールだけ
 /// なので、`setoka check` の apispec 検証のように本文を crate 外で解釈する経路は
-/// これを使う（[`extract_fence_meta`] は情報文字列と行数しか持たない）
+/// これを使う（`extract_fence_meta` は情報文字列と行数しか持たない）
 pub fn extract_fence_blocks(source: &str, opts: &MarkdownOptions) -> Vec<FenceBlock> {
     let arena = Arena::new();
     let options = comrak_options(opts);

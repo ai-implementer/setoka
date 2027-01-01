@@ -32,7 +32,7 @@ pub(crate) const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: 
 ///
 /// ページ内状態（SVG 連番・フォールバック・外部依存）は持たない。
 /// 実際のレンダリングは [`SyntectCodeRenderer::page_renderer`] で作る
-/// ページローカルな [`PageCodeRenderer`] が行う
+/// ページローカルな `PageCodeRenderer` が行う
 pub struct SyntectCodeRenderer {
     /// syntect の構文セット。`markdown.highlight.enabled: false` では **None**
     /// （two_face の重い構文セットをロードしない）。

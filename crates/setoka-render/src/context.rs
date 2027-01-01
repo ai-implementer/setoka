@@ -23,7 +23,7 @@ pub(crate) fn parse_toc_levels(raw: &str) -> Option<std::ops::RangeInclusive<u8>
     (lo <= hi).then_some(lo..=hi)
 }
 
-/// `theme.toc.levels` の値が使えない理由（解析は [`parse_toc_levels`] の 1 実装）。
+/// `theme.toc.levels` の値が使えない理由（解析は `parse_toc_levels` の 1 実装）。
 /// cli は設定の読み込み直後にこれを呼び、位置付きの設定エラーにする。以前はビルド時に
 /// 位置の無い警告を出して既定（2-3）へ縮退し、check は通っていた（10-12 レビューの R3）
 pub fn toc_levels_problem(raw: &str) -> Option<&'static str> {

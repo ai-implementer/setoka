@@ -140,6 +140,8 @@ pub enum Command {
         /// （ブラウザは定期的に確認して再読み込みする。setoka dev が使えない環境向け）
         #[arg(long)]
         watch: bool,
+        // 説明は --help にそのまま出るので、URL を <> で囲まない
+        #[allow(rustdoc::bare_urls)]
         /// 公開先の URL かパス（例: https://example.com/docs/ ・ /docs/）。setoka.toml の
         /// base_url より優先する（CI から渡す用途）。./ のような相対パスは使えない
         #[arg(long)]

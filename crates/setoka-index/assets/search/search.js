@@ -12,7 +12,7 @@ export class MikanSearch {
     /**
      * text からクエリ一致箇所周辺の抜粋断片（JSON）を返す:
      * `[{"text":"…文脈 ","mark":false},{"text":"検索","mark":true},…]`。
-     * mark = true の断片を <mark> で描画する（一致判定・正規化はエンジンと同一）
+     * mark = true の断片を `<mark>` で描画する（一致判定・正規化はエンジンと同一）
      * @param {string} text
      * @param {string} query
      * @param {number} max_chars

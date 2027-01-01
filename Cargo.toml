@@ -19,7 +19,7 @@ authors = ["ai-implementer"]
 # エスケープし直す（冪等でない）・複数行のインライン数式を 1 行にする（TeX の `%` のコメントで意味が変わる）・
 # 情報文字列の `&` を `&amp;` にする。1.4.0 はさらに、強調の前後の文字を数値文字参照に変えるときに
 # cjk_friendly_emphasis を見ず、日本語の原稿を壊す（`これは**「重要」**です` → `これ&#12399;**「重要」**&#12391;す`）。
-# 上げるときは dependency-update スキルの「手で上げる依存」
+# 1.5.0 も同じ（12-31 に確かめた。v0.24 Phase 121）。上げるときは dependency-update スキルの「手で上げる依存」
 comrak = { version = "=1.2.0", default-features = false }
 # シンタックスハイライト（凍結: syntect + fancy-regex）。default(onig) との同居を
 # 避けるため default-features = false にし、使う feature だけを並べる。

@@ -25,8 +25,12 @@
 
 ## 現在の成果物
 
-- 生成日: 2026-12-13（wasm-bindgen 0.2.130 / binaryen version_131 / wasm-opt -Oz / rustc 1.100.1。
-  開発コンテナ（Linux aarch64）で生成）。v0.23.0 の前の `cargo update`（範囲内の 87 crate）に追随。wasm に入る crate では
+- 生成日: 2026-12-31（wasm-bindgen 0.2.130 / binaryen version_131 / wasm-opt -Oz / rustc 1.101.0。
+  開発コンテナ（Linux aarch64）で生成）。v0.24 Phase 121。`cargo update` に追随（wasm に入る crate では serde_json 1.0.158・
+  thiserror 2.0.28 など）・mikan 0.4.1（文書だけの変更）・通知に分かち書きモデルの著作権者の表示（`LICENSE`）を足した。wasm は
+  1,449 バイト増えた（518,415 → 519,864）。`search.js` はコメントだけが変わった。`search-client.js` は前回とバイト同一。
+  docs の `setoka search` の結果は前回と同じ。wasm に絶対パスは入っていない
+- 前回: 2026-12-13（wasm-bindgen 0.2.130 / rustc 1.100.1）。v0.23.0 の前の `cargo update`（範囲内の 87 crate）に追随。wasm に入る crate では
   hashbrown・bumpalo・unicode-segmentation 1.14.0 などが上がり、tinyvec_macros などが外れた。mikan・mikan-wasm のソースは
   前回と同一。wasm は 11,002 バイト減った（529,417 → 518,415）。`search.js` と `search-client.js` は前回とバイト同一。
   分かち書き（docs の索引と `setoka search` の結果）は前回と同じ。wasm に絶対パスは入っていない

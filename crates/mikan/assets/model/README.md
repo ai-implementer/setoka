@@ -8,8 +8,8 @@
   v0.23 Phase 114 で差し替えた。それまでは vaporetto-models v0.5.0 の 0.6 の形式）
 - ライセンス: **MIT OR Apache-2.0**（アーカイブ同梱の LICENSE-MIT / LICENSE-APACHE を確認済み。
   BCCWJ 由来だが NINJAL との共同研究成果としてこのライセンスで配布されている）
-- ライセンス文: アーカイブ同梱の `LICENSE-MIT` / `LICENSE-APACHE` をこのディレクトリに
-  そのまま置いている（2026-10-10 から。スクリプトがモデルと一緒に取り出す）。mikan の
+- ライセンス文: アーカイブ同梱の `LICENSE`（著作権者の表示）/ `LICENSE-MIT` / `LICENSE-APACHE` をこのディレクトリに
+  そのまま置いている（2026-10-10 から。`LICENSE` は 2026-12-31 から。スクリプトがモデルと一緒に取り出す）。mikan の
   crate に入り、dist の `_search/THIRD-PARTY-LICENSES.txt` にも載る
 - 取得日: 2026-12-13（0.6 の形式のものは 2026-07-04）
 - アーカイブ（`bccwj-suw_c1.0.tar.xz`）sha256:

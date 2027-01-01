@@ -136,7 +136,7 @@ fn log_filter(verbosity: cli::Verbosity, rust_log: Option<&str>) -> EnvFilter {
 }
 
 /// ログに色コードを付けるか。stderr が端末で、`NO_COLOR` が未設定（または空）のときだけ
-/// （NO_COLOR の扱いは https://no-color.org/ と tracing-subscriber の既定に合わせる）
+/// （NO_COLOR の扱いは <https://no-color.org/> と tracing-subscriber の既定に合わせる）
 fn log_ansi(stderr_is_terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
     stderr_is_terminal && no_color.is_none_or(|v| v.is_empty())
 }
