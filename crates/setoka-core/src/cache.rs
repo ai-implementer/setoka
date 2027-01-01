@@ -187,7 +187,7 @@ pub struct PageCacheEntry {
     /// コード引用は `search.index_code` 有効時のみ、Markdown 断片（```include）は
     /// 常に対象。どちらも無ければ None。
     ///
-    /// ⚠️ **`source_sha256` へ畳み込んではいけない**。[`BuildCache::store`] は
+    /// ⚠️ **`source_sha256` へ畳み込んではいけない**。`BuildCache::store` は
     /// source_sha256 の不一致でエントリを丸ごと作り直すため、参照先が変わるたびに
     /// meta / body / llms まで巻き添えでリセットされる（＝毎ビルド全ミス）
     #[serde(default)]

@@ -10,10 +10,10 @@
 //!
 //! 構成:
 //! - [`varint`] — postings の LEB128 + delta エンコード
-//! - [`shard`] — シャードバイナリ（`index/NNNN.bin`）の読み書き
-//! - [`manifest`] — `manifest.json` のスキーマ
-//! - [`tokenizer`] — vaporetto による分かち書き＋正規化
-//! - [`engine`] — fst 照合・タイポトレランス・BM25（純計算・I/O なし。
+//! - `shard` — シャードバイナリ（`index/NNNN.bin`）の読み書き
+//! - `manifest` — `manifest.json` のスキーマ
+//! - `tokenizer` — vaporetto による分かち書き＋正規化
+//! - `engine` — fst 照合・タイポトレランス・BM25（純計算・I/O なし。
 //!   fetch/ファイル読みは呼び出し側 = JS / CLI の責務）
 //!
 //! wasm バイナリを軽く保つため、この crate は依存を必要最小限に保つこと。

@@ -554,7 +554,7 @@ fn 作った原稿は整形で壊れない() {
     // 整形できない原稿は元のまま返る。そればかりになって、上の検査が空振りしていないこと
     let all: usize = jobs.iter().map(|(_, sources)| sources.len()).sum();
     println!("{all} 件中 {same} 件は整形で変わらない");
-    assert!(same * 3 < all * 2, "{same} 件が整形されない");
+    assert!(same * 100 < all * 55, "{same} 件が整形されない");
 }
 
 /// docs サイトと雛形の原稿
@@ -570,7 +570,18 @@ fn docs_と雛形の原稿は整形で壊れない() {
         .iter()
         .map(|f| fs::read_to_string(f).unwrap().replace("\r\n", "\n"))
         .collect();
-    assert_sound(&sources, &MarkdownOptions::default());
+    let opts = MarkdownOptions::default();
+    assert_sound(&sources, &opts);
+    // 整形を見送っても原稿のまま返るので、必ず変わる行（`***`）を足して、見送っていないことを確かめる
+    let probed: Vec<String> = sources.iter().map(|s| format!("{s}\n***\n")).collect();
+    for (page, file) in pages_of(&probed, &opts).iter().zip(&files) {
+        assert_ne!(
+            format(page, &opts),
+            page.source,
+            "整形を見送った: {}",
+            file.display()
+        );
+    }
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {

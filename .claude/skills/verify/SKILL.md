@@ -13,6 +13,7 @@ CI（.github/workflows/ci.yml）と同等＋実機 e2e。上から順に実行�
 cargo fmt --all --check
 cargo machete   # 未使用依存の検出（要 cargo install cargo-machete。CI にもある）
 cargo clippy --locked --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --keep-going   # v0.24 Phase 121
 cargo deny check bans licenses sources   # 要 cargo-deny（版は下記）。CI の deny ジョブと同じ
 ```
 

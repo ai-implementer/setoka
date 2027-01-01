@@ -239,6 +239,10 @@ model_section() {
   echo "の v0.7.0 のリリースに添付）。ライセンスは MIT OR Apache-2.0 で、配布元のアーカイブに同梱の本文を以下に載せる。"
   echo "$RULE"
   echo
+  echo "--- LICENSE ---"
+  echo
+  cat "$model/LICENSE"
+  echo
   echo "--- LICENSE-MIT ---"
   echo
   cat "$model/LICENSE-MIT"

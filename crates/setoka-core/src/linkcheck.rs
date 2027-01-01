@@ -39,7 +39,7 @@ pub struct ExternalLink {
     pub is_image: bool,
 }
 
-/// [`check_links`] の結果。内部リンクの診断と、検査対象外だった外部リンクの一覧
+/// `check_links` の結果。内部リンクの診断と、検査対象外だった外部リンクの一覧
 #[derive(Debug, Default)]
 pub struct LinkReport {
     pub diags: Vec<Diagnostic>,
