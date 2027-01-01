@@ -119,7 +119,7 @@ hebesu-cli → hebesu, kabosu, kunenbo（ほかに comrak。setoka-* には依�
 （mikan は native/wasm 共通の本体。mikan-wasm はその wasm ラッパで、
 トークナイザ・フォーマット・抜粋生成を 1 実装で共有する）
 tankan・mikan・mikan-wasm・kabosu・shikuwasa・amanatsu・hebesu・hebesu-cli・jabara・kunenbo は他の setoka crate 非依存の汎用ライブラリ
-（tankan・mikan・kabosu・shikuwasa・amanatsu・hebesu・jabara・kunenbo は crates.io で公開済み。hebesu-cli は v0.24 Phase 119 で足した（bin: hebesu）。kunenbo は v0.22 Phase 106 で setoka-core の output.rs から切り出した。検索スタックの書き側集約は
+（tankan・mikan・kabosu・shikuwasa・amanatsu・hebesu・hebesu-cli・jabara・kunenbo は crates.io で公開済み。hebesu-cli は v0.24 Phase 119 で足した（bin: hebesu）。kunenbo は v0.22 Phase 106 で setoka-core の output.rs から切り出した。検索スタックの書き側集約は
 mikan::build、読み側クエリエンジンは SearchEngine にあり、
 setoka-index はページ抽出とファイル I/O だけの薄い呼び出し側）
 ```
